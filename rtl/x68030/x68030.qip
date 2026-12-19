@@ -1,0 +1,13 @@
+# X68030: the AP68030 processor and its bridge to the X68000 bus
+set_global_assignment -name SEARCH_PATH [file join $::quartus(qip_path) ../AP68030]
+set_global_assignment -name SEARCH_PATH [file join $::quartus(qip_path) ../AP68030/core]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_top.v]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_core.v]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_memsys.v]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_mmu.v]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_cache.v]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_bus.v]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_alu.v]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_muldiv.v]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_regfile.v]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) x68030_cpu.v]

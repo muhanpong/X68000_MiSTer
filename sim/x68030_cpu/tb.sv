@@ -1,0 +1,244 @@
+// Testbench for x68030_cpu: the AP68030 bridge on a model of the X68000
+// core's bus.  The glue between the processor and the bus is copied from
+// X68K_top.vhd (mpu_as, mpu_rwn, the dbus mux, mpu_dtack, the BERR decode),
+// INTcont is the core's own (VHDL converted with GHDL), and the DMAC model
+// takes the bus with DMA63450's rule plus the new cpu_idle input.
+`timescale 1ns/1ps
+
+module tb;
+
+reg clk = 1'b0;
+always #12.5 clk = ~clk;                       // 40 MHz
+
+reg [1:0] div = 2'd0;
+reg       sys_ce = 1'b0;
+always @(posedge clk) begin div <= div + 2'd1; sys_ce <= &div; end
+
+reg reset_n = 1'b0;
+integer speed = 3;
+integer cycles = 0;
+integer limit = 4000000;
+reg [8*256-1:0] hexfile;
+
+//---------------------------------------------------------------------------
+// the processor and its bridge
+//---------------------------------------------------------------------------
+wire        as_n, rw_n, uds_n, lds_n, cpu_idle, halted;
+wire  [2:0] fc, ipl;
+wire [23:1] eab;
+wire [15:0] dout;
+wire [15:0] dbus;
+wire        mpu_dtack, mpu_berr_n;
+wire [23:0] int_addr;
+wire [31:0] pc;
+
+reg         dma_own = 1'b0, dma_as = 1'b1, dma_rwn = 1'b1, dma_uds = 1'b1, dma_lds = 1'b1;
+reg  [23:0] dma_addr = 24'd0;
+reg  [15:0] dma_dout = 16'd0;
+
+x68030_cpu #(.HIGH_BERR(1)) dut
+(
+	.clk(clk), .sys_ce(sys_ce), .speed(speed[1:0]), .reset_n(reset_n), .reset_out_n(),
+	.as_n(as_n), .rw_n(rw_n), .uds_n(uds_n), .lds_n(lds_n), .fc(fc), .eab(eab),
+	.dout(dout), .din(dbus), .dtack_n(mpu_dtack), .berr_n(mpu_berr_n), .ipl_n(ipl),
+	.dma_busy(dma_own), .cpu_idle(cpu_idle), .vec_addr(int_addr),
+`ifdef NO_SNOOP
+	.dma_wr(1'b0), .dma_addr(dma_addr),
+`else
+	.dma_wr(dma_own & ~dma_as & ~dma_rwn), .dma_addr(dma_addr),
+`endif
+	.dbg_pc(pc), .dbg_vbr(), .dbg_cacr(), .dbg_halted(halted)
+);
+
+// X68K_top.vhd glue
+wire [23:0] mpu_addr = {eab, ~lds_n & uds_n};
+wire        mpu_rwn  = as_n | rw_n | (lds_n & uds_n);
+wire        mpu_as   = rw_n ? as_n : mpu_rwn;
+
+//---------------------------------------------------------------------------
+// INTcont, level 6 device (MFP-like, vector $4C, level-sensitive)
+//---------------------------------------------------------------------------
+reg  irq6 = 1'b0;
+wire iack6;
+INTcont intc
+(
+	.int7(1'b0), .vect7(8'h1f), .e_ln7(1'b1),
+	.int6(irq6), .vect6(8'h4c), .e_ln6(1'b0),
+	.int5(1'b0), .vect5(8'h1d), .e_ln5(1'b0),
+	.int4(1'b0), .vect4(8'h1c), .e_ln4(1'b0),
+	.int3(1'b0), .vect3(8'h1b), .e_ln3(1'b0),
+	.int2(1'b0), .vect2(8'h1a), .e_ln2(1'b1),
+	.int1(1'b0), .vect1(8'h19), .e_ln1(1'b1),
+	.fc(fc), .addrin(mpu_addr), .rw(mpu_rwn), .dtack(mpu_dtack),
+	.clk(clk), .ce(sys_ce), .rstn(reset_n),
+	.iack7(), .ivack7(), .iack6(iack6), .ivack6(), .iack5(), .ivack5(), .iack4(), .ivack4(),
+	.iack3(), .ivack3(), .iack2(), .ivack2(), .iack1(), .ivack1(),
+	.IPL(ipl), .addrout(int_addr)
+);
+
+//---------------------------------------------------------------------------
+// shared bus
+//---------------------------------------------------------------------------
+wire [23:0] abus   = dma_own ? dma_addr : int_addr;
+wire        b_as   = dma_own ? dma_as   : mpu_as;
+wire        b_udsn = dma_own ? dma_uds  : uds_n;
+wire        b_ldsn = dma_own ? dma_lds  : lds_n;
+wire        b_rwn  = dma_own ? dma_rwn  : mpu_rwn;
+
+reg  [15:0] ram  [0:524287];                   // $000000-$0FFFFF
+reg  [15:0] vram [0:32767];                    // $C00000-$C0FFFF (cache inhibited)
+wire sel_ram  = (abus[23:20] == 4'h0);
+wire sel_vram = (abus[23:16] == 8'hC0);
+wire sel_tb   = (abus[23:8]  == 16'hE8F0);
+wire sel_berr = (abus[23:10] == {12'he9e, 2'b00});
+
+reg  [15:0] counter = 16'd0;
+wire [15:0] m_odat = sel_ram  ? ram[abus[19:1]] :
+                     sel_vram ? vram[abus[15:1]] :
+                     (sel_tb && abus[7:0] == 8'h04) ? counter : 16'h0000;
+
+assign dbus = (dma_own && !dma_rwn) ? dma_dout :
+              (!rw_n && !dma_own)   ? dout :
+              m_odat;
+
+reg  ack_n = 1'b1, acked = 1'b0;
+reg  [1:0] lat = 2'd0;
+assign mpu_dtack  = dma_own ? 1'b1 : ack_n;
+assign mpu_berr_n = (!b_as && !dma_own && sel_berr) ? 1'b0 : 1'b1;
+
+reg  [15:0] res_hi;
+reg         dma_req = 1'b0;
+reg  [19:0] dma_delay = 20'd0;
+always @(posedge clk) if (dma_delay != 20'd0) begin
+	if (dma_delay == 20'd1) dma_req <= 1'b1;
+	dma_delay <= dma_delay - 20'd1;
+end
+integer     errors = 0;
+integer     phase = 0;
+reg         trace = 1'b0;
+reg         las_n = 1'b1;
+always @(posedge clk) begin
+	las_n <= as_n;
+	if (trace && las_n && !as_n && phase >= 6)
+		$display("  cyc %0d: %s %06x fc%0d dma_req %0d own %0d", cycles, rw_n ? "R" : "W", mpu_addr, fc, dma_req, dma_own);
+end
+
+task automatic wr(input [23:0] a, input [15:0] d, input u, input l);
+	if (a[23:20] == 4'h0) begin
+		if (u) ram[a[19:1]][15:8] = d[15:8];
+		if (l) ram[a[19:1]][7:0]  = d[7:0];
+	end else if (a[23:16] == 8'hC0) begin
+		if (u) vram[a[15:1]][15:8] = d[15:8];
+		if (l) vram[a[15:1]][7:0]  = d[7:0];
+	end
+endtask
+
+always @(posedge clk) if (sys_ce) begin
+	if (!b_as && (!b_udsn || !b_ldsn) && !acked && !(sel_berr && !dma_own)) begin
+		if (lat == 2'd0) begin
+			ack_n <= 1'b0; acked <= 1'b1;
+			if (!b_rwn) begin
+				wr(abus, dbus, !b_udsn, !b_ldsn);
+				if (sel_tb && !dma_own) begin
+					case (abus[7:0])
+					8'h00: res_hi = dbus;
+					8'h02: begin
+						$display("RESULT %08x at cycle %0d (speed %0d)", {res_hi, dbus}, cycles, speed);
+						if ({res_hi, dbus} != 32'h1) errors = errors + 1;
+						$finish;
+					end
+					8'h08: irq6 <= 1'b1;
+					8'h0c: dma_delay <= {dbus, 4'h0};      // start after 16 * value clocks
+					8'h10: begin $display("checkpoint %0d at cycle %0d", dbus, cycles); phase = dbus; end
+					default: ;
+					endcase
+				end
+			end else if (sel_tb && abus[7:0] == 8'h04 && !dma_own) begin
+				counter <= counter + 16'd1;
+			end
+		end else
+			lat <= lat - 2'd1;
+	end
+	if (b_as) begin ack_n <= 1'b1; acked <= 1'b0; lat <= $urandom % 3; end
+end
+
+always @(posedge clk) if (iack6) irq6 <= 1'b0;
+
+//---------------------------------------------------------------------------
+// DMAC model: takes the bus as DMA63450 does (at sys_ce, after AS rises, or
+// when cpu_idle says the bus is free), writes four words, gives it back
+//---------------------------------------------------------------------------
+reg       lm_as = 1'b0;
+`ifdef NO_IDLE
+wire      buschk = (!lm_as && mpu_as);
+`else
+wire      buschk = (!lm_as && mpu_as) || cpu_idle;
+`endif
+reg [2:0] dst = 3'd0;
+reg [4:0] di = 5'd0;
+reg [1:0] dburst = 2'd0;
+integer   dma_grants = 0, idle_grants = 0;
+
+always @(posedge clk) if (sys_ce) begin
+	lm_as <= mpu_as;
+	case (dst)
+	3'd0: if (dma_req && buschk) begin
+		dma_own <= 1'b1; dst <= 3'd1; dma_grants = dma_grants + 1;
+		if (!(!lm_as && mpu_as)) idle_grants = idle_grants + 1;
+	end
+	3'd1: begin
+		dma_as <= 1'b0; dma_rwn <= 1'b0; dma_uds <= 1'b0; dma_lds <= 1'b0;
+		dma_addr <= (di < 16) ? 24'h080000 + {di, 1'b0} : 24'h080100;
+		dma_dout <= (di < 16) ? 16'h5A00 + di : 16'hAAAA;
+		dst <= 3'd2;
+	end
+	3'd2: if (!ack_n) begin
+		dma_as <= 1'b1; dma_rwn <= 1'b1; dma_uds <= 1'b1; dma_lds <= 1'b1;
+		di <= di + 5'd1; dburst <= dburst + 2'd1;
+		if (di == 5'd16) begin dst <= 3'd3; dma_req <= 1'b0; end
+		else if (dburst == 2'd3) dst <= 3'd3;
+		else dst <= 3'd1;
+	end
+	3'd3: begin dma_own <= 1'b0; dburst <= 2'd0; dst <= 3'd0; end
+	default: dst <= 3'd0;
+	endcase
+end
+
+//---------------------------------------------------------------------------
+// checks
+//---------------------------------------------------------------------------
+always @(posedge clk) begin
+	cycles <= cycles + 1;
+	if (dma_own && !as_n) begin
+		$display("ERROR: processor AS on the X68000 bus while the DMAC owns it, cycle %0d", cycles);
+		errors = errors + 1;
+	end
+	if (halted) begin
+		$display("ERROR: processor halted (double bus fault), PC %08x", pc);
+		$finish;
+	end
+	if (cycles == limit) begin
+		$display("ERROR: timeout, PC %08x", pc);
+		$finish;
+	end
+end
+
+final begin
+	$display("DMAC grants %0d (on an idle bus %0d), errors %0d", dma_grants, idle_grants, errors);
+	if (errors == 0) $display("PASS"); else $display("FAIL");
+end
+
+initial begin
+	integer i;
+	for (i = 0; i < 524288; i = i + 1) ram[i] = 16'h0000;
+	for (i = 0; i < 32768; i = i + 1) vram[i] = 16'h0000;
+	if (!$value$plusargs("hex=%s", hexfile)) hexfile = "build/prog.hex";
+	$readmemh(hexfile, ram);
+	if ($value$plusargs("speed=%d", speed)) ;
+	if ($value$plusargs("limit=%d", limit)) ;
+	if ($test$plusargs("trace")) trace = 1'b1;
+	repeat (40) @(posedge clk);
+	reset_n = 1'b1;
+end
+
+endmodule

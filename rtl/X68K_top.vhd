@@ -11,7 +11,8 @@ generic(
 	FCFREQ		:integer	:=40000;		--FDC clock
 	ACFREQ		:integer	:=40000;		--Audio clock
 	DACFREQ		:integer	:=16000;		--Audio DAC freq
-	USE_XDF		:integer	:=2				--dual: both D88 and XDF/DIM disk emulators
+	USE_XDF		:integer	:=2;			--dual: both D88 and XDF/DIM disk emulators
+	CPU030		:integer	:=0				--1: X68030 (AP68030 in place of fx68k)
 );
 port(
 	ramclk	:in std_logic;
@@ -28,6 +29,7 @@ port(
 	sys_ce  :in std_logic;
 	mpu_cep :in std_logic;
 	mpu_cen :in std_logic;
+	cpu030_speed :in std_logic_vector(1 downto 0) := "10";	--X68030: 10/20/25/40 MHz
 	fd_ce   :in std_logic := '1';
 	snd_ce  :in std_logic;
 	opm_ce  :in std_logic_vector(1 downto 0);
@@ -277,6 +279,12 @@ signal	int_addr	:std_logic_vector(23 downto 0);
 
 --for DMA
 signal	dma_bconte	:std_logic;
+signal	cpu_idle	:std_logic;
+signal	dma_wr030	:std_logic;
+signal	sysp_cs		:std_logic;
+signal	sysp_doe	:std_logic;
+signal	sysp_rdat	:std_logic_vector(7 downto 0);
+signal	sysp_wait	:std_logic_vector(7 downto 0);
 signal	dma_addr	:std_logic_vector(23 downto 0);
 signal	dma_as		:std_logic;
 signal	dma_rwn		:std_logic;
@@ -897,6 +905,39 @@ signal out_rintl	    :std_logic_vector(9 downto 0);
 signal vid_ce           :std_logic;
 signal vr_DC            :std_logic;
 
+component x68030_cpu
+	generic(
+		HIGH_BERR : integer := 1
+	);
+	port(
+		clk         : in  std_logic;
+		sys_ce      : in  std_logic;
+		speed       : in  std_logic_vector(1 downto 0);
+		reset_n     : in  std_logic;
+		reset_out_n : out std_logic;
+		as_n        : out std_logic;
+		rw_n        : out std_logic;
+		uds_n       : out std_logic;
+		lds_n       : out std_logic;
+		fc          : out std_logic_vector(2 downto 0);
+		eab         : out std_logic_vector(23 downto 1);
+		dout        : out std_logic_vector(15 downto 0);
+		din         : in  std_logic_vector(15 downto 0);
+		dtack_n     : in  std_logic;
+		berr_n      : in  std_logic;
+		ipl_n       : in  std_logic_vector(2 downto 0);
+		dma_busy    : in  std_logic;
+		cpu_idle    : out std_logic;
+		vec_addr    : in  std_logic_vector(23 downto 0);
+		dma_wr      : in  std_logic;
+		dma_addr    : in  std_logic_vector(23 downto 0);
+		dbg_pc      : out std_logic_vector(31 downto 0);
+		dbg_vbr     : out std_logic_vector(31 downto 0);
+		dbg_cacr    : out std_logic_vector(31 downto 0);
+		dbg_halted  : out std_logic
+	);
+end component;
+
 component fx68k
 	port(
 		clk      : in  std_logic;
@@ -1295,6 +1336,7 @@ port(
 	is_ch3		:in std_logic;
 	scsi_mode	:in std_logic := '0';
 	rstn		:in std_logic;
+	cpu_idle	:in std_logic := '0';
 	ch3_sabevt	:out std_logic := '0'
 );
 
@@ -2845,6 +2887,7 @@ begin
 		prstn	=>rstn
 	);
 	
+	G68000: if CPU030 = 0 generate
 	MPU : fx68k port map(
 		clk      => sysclk,
 		HALTn    => '1',
@@ -2872,6 +2915,41 @@ begin
 		oRESETn  => mpu_reset_n,
 		eab      => mpu_addr(23 downto 1)
 	);
+	cpu_idle <= '0';
+	end generate;
+
+	G68030: if CPU030 /= 0 generate
+	MPU : x68030_cpu generic map(
+		HIGH_BERR => 1
+	) port map(
+		clk         => sysclk,
+		sys_ce      => sys_ce,
+		speed       => cpu030_speed,
+		reset_n     => cpu_rstn,
+		reset_out_n => mpu_reset_n,
+		as_n        => i_ASn,
+		rw_n        => i_rwn,
+		uds_n       => mpu_udsn,
+		lds_n       => mpu_ldsn,
+		fc          => mpu_fc,
+		eab         => mpu_addr(23 downto 1),
+		dout        => mpu_od,
+		din         => dbus,
+		dtack_n     => mpu_dtack,
+		berr_n      => mpu_berr_n,
+		ipl_n       => mpu_ipl,
+		dma_busy    => dma_bconte,
+		cpu_idle    => cpu_idle,
+		vec_addr    => int_addr,
+		dma_wr      => dma_wr030,
+		dma_addr    => dma_addr,
+		dbg_pc      => open,
+		dbg_vbr     => open,
+		dbg_cacr    => open,
+		dbg_halted  => open
+	);
+	end generate;
+	dma_wr030 <= '1' when dma_bconte='1' and dma_as='0' and dma_rwn='0' else '0';
 	
 	mpu_addr(0) <= not mpu_ldsn and mpu_udsn;
 
@@ -3036,6 +3114,7 @@ begin
 		is_ch3		=>'0',
 		scsi_mode	=>SASI_SCSI,
 		ch3_sabevt	=>open,
+		cpu_idle	=>cpu_idle,
 		rstn	=>srstn
 	);
 
@@ -3062,6 +3141,7 @@ begin
 			tpal_rdat			when tpal_doe='1' else
 			gpal_rdat			when gpal_doe='1' else
 			x"00" & contc_rdat when contc_doe='1' else
+			x"00" & sysp_rdat	when sysp_doe='1' else
 			x"00" & midi_odat	when midi_doe='1' else
 			(others=>'0');
 
@@ -3138,6 +3218,26 @@ begin
 );
 	b_rdn<=not b_rd;
 	b_wrn<=not b_wr;
+
+	-- X68030 system port: $E8E009 ROM/DRAM wait (kept, no effect on timing
+	-- yet), $E8E00B MPU type and clock: $Dx = MC68030, x = clock code
+	-- ($C = 25 MHz as the X68030; the code follows the speed setting)
+	sysp_cs  <= '1' when CPU030 /= 0 and abus(23 downto 4)=x"e8e00" and abus(3 downto 2)="10" else '0';
+	sysp_doe <= b_rd when sysp_cs='1' else '0';
+	sysp_rdat <= sysp_wait when abus(1)='0' else
+	             x"df" when cpu030_speed="00" else	--10 MHz
+	             x"dd" when cpu030_speed="01" else	--20 MHz
+	             x"dc" when cpu030_speed="10" else	--25 MHz
+	             x"da";								--40 MHz
+	process(sysclk,srstn)begin
+		if rising_edge(sysclk) then
+			if(srstn='0')then
+				sysp_wait<=x"00";
+			elsif(sysp_cs='1' and abus(1)='0' and b_wr(0)='1')then
+				sysp_wait<=dbus(7 downto 0);
+			end if;
+		end if;
+	end process;
 
 	
 	ram_addrw<="0" & ram_addr;

@@ -62,6 +62,10 @@ port(
 	is_ch3      :in std_logic;
 	scsi_mode	:in std_logic := '0';
 	rstn		:in std_logic;
+	-- X68030: the processor has no bus cycle open and will not start one
+	-- before the next ce, so the bus may be taken now (a 68030 running
+	-- from its caches makes no AS edges for the check below)
+	cpu_idle	:in std_logic := '0';
 
 	ch3_sabevt	:out std_logic := '0'
 );
@@ -489,7 +493,7 @@ begin
 			end if;
 		end if;
 	end process;
-	buschkv(4)<='1' when (lm_as='0' and m_as='1') else '0';
+	buschkv(4)<='1' when (lm_as='0' and m_as='1') or cpu_idle='1' else '0';
 
         int<=irqv(3) or irqv(2) or irqv(1) or irqv(0);
 

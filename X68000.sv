@@ -56,10 +56,22 @@ assign AUDIO_MIX = status[3:2];
 // 01234567890123456789012345678901 23456789012345678901234567890123
 // 0123456789ABCDEFGHIJKLMNOPQRSTUV 0123456789ABCDEFGHIJKLMNOPQRSTUV
 // X XXXXXXXXXXXXX   XXXX     XXXXX XXXX*XXXXXX
+// status[79:78]: X68030 CPU speed (X68030 build only)
 
 `include "build_id.v" 
+// X68030 build: X68030.qsf defines X68030 (AP68030 in place of fx68k)
+`ifdef X68030
+localparam CPU030 = 1;
+`else
+localparam CPU030 = 0;
+`endif
+
 parameter CONF_STR = {
+`ifdef X68030
+	"X68030;UART115200,MIDI;",
+`else
 	"X68000;UART115200,MIDI;",
+`endif
 	"-;",
 	"P1,Floppy Disk;",
 	"P1S0,D88XDFDIMHDM,FDD0;",
@@ -114,7 +126,11 @@ parameter CONF_STR = {
 	"oB,Joystick swap,No,Yes;",
 	"o24,KBD layout,MiSTer,JP Func.,JP Pos.,US Std,US Alt;",
 	"-;",
+`ifdef X68030
+	"O[79:78],CPU speed,25MHz,40MHz,20MHz,10MHz;",
+`else
 	"o0,CPU speed,Normal,Turbo;",
+`endif
 	"O[67],MIDI Board,Off,On;",
 	"R7,NMI Button;",
 	"R8,Power Button;",
@@ -742,7 +758,12 @@ end
 
 wire disk_mode = disk_mode_r & (disk_present[0] | disk_present[1]);
 
-X68K_top X68K_top
+// X68030 CPU speed (OSD 25/40/20/10 MHz) as x68030_cpu's speed code
+wire [1:0] cpu030_speed = (status[79:78] == 2'd0) ? 2'd2 :
+                          (status[79:78] == 2'd1) ? 2'd3 :
+                          (status[79:78] == 2'd2) ? 2'd1 : 2'd0;
+
+X68K_top #(.CPU030(CPU030)) X68K_top
 (
 	.ramclk     (clk_ram),
 	.sysclk     (clk_sys),
@@ -755,6 +776,7 @@ X68K_top X68K_top
 	.sys_ce     (sys_ce),
 	.mpu_cep    (mpu_cep),
 	.mpu_cen    (mpu_cen),
+	.cpu030_speed(cpu030_speed),
 	.snd_ce     (snd_ce),
 	.opm_ce     (opm_ce),
 	
