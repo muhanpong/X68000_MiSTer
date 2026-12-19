@@ -3273,7 +3273,7 @@ begin
 		AWIDTH		=>24,
 		CAWIDTH		=>9,
 		BRSIZE		=>brsize,
-		BRBLOCKS		=>16,
+		BRBLOCKS		=>16-8*CPU030,	-- X68030: 8 block-read cache blocks (the CPU has caches of its own), for area
 		CLKMHZ		=>RCFREQ,
 		REFINT			=>10,
 		REFCNT		=>64,
