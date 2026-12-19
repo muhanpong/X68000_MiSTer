@@ -4,3 +4,18 @@
 # wren_b to '0'. As X68000.sdc does for VLBUF, no path from its write enable
 # register is real.
 set_false_path -from {*grpal:gpal|gpram:*~portb_we_reg}
+
+# CACHEMEMWN (rtl/cycV) is a simple dual-port RAM: port A writes, port B only
+# reads (the entity has no port B write). As above, no path from port B's
+# write enable register is real.
+set_false_path -from {*|CACHEMEMWN:*|*~PORT_B_WRITE_ENABLE_REG}
+set_false_path -from {*|CACHEMEMWN:*|*~portb_we_reg}
+
+# The CRTC's field parity is vaddrmod's bit 0 in interlaced modes and reaches
+# cachecont through the same logic as vidcont's vaddr, which X68000.sdc gives
+# two clocks. Like vaddr it changes only at a line boundary: once per
+# interlaced frame, at the end of the frame's last line (mister_sync), a
+# clock or more before the frame start event that resets vaddr (two
+# synchronizer registers against three).
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|x68k_native_crtc:CRTC|field_sync[1]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -setup 2
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|x68k_native_crtc:CRTC|field_sync[1]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -hold 1
