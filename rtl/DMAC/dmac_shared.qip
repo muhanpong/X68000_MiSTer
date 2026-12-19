@@ -1,0 +1,3 @@
+# X68030 build: the shared-engine DMAC (entity DMA63450, same ports as DMA63450.vhd)
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) dmach.vhd ]
+set_global_assignment -name VHDL_FILE [file join $::quartus(qip_path) DMA63450_shared.vhd ]

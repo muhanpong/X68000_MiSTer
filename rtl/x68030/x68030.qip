@@ -5,6 +5,7 @@ set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) .
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_core.v]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_memsys.v]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_mmu.v]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_mmu_ec.v]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_cache.v]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_bus.v]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_alu.v]

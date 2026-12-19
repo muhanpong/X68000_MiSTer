@@ -25,7 +25,8 @@
 `include "ap030_defs.svh"
 
 module ap030_memsys
-#(parameter FAST_PORT = 0)
+#(parameter FAST_PORT = 0,
+  parameter EC030 = 0)   // 1: MC68EC030, no address translation (ap030_mmu_ec)
 (
 	input             clk,
 	input             ce,          // clock enable: the core advances on enabled rising edges
@@ -166,6 +167,22 @@ reg         w_ack;
 reg  [31:0] w_rdata;
 reg         w_berr;
 
+generate if (EC030) begin : g_ec
+ap030_mmu_ec mmu (
+	.clk(clk), .ce(ce), .rst(rst),
+	.tr_la(tr_la), .tr_fc(tr_fc), .tr_rw(tr_rw), .tr_rmc(tr_rmc), .mmudis(mmudis),
+	.tr_ok(tr_ok), .tr_fault(tr_fault), .tr_walk(tr_walk), .tr_pa(tr_pa), .tr_ci(tr_ci), .tr_use(tr_use),
+	.walk_req(walk_req), .walk_la(walk_la), .walk_fc(walk_fc), .walk_rw(walk_rw), .walk_rmc(walk_rmc),
+	.walk_done(walk_done),
+	.op_req(op_req), .op_kind(op_kind), .op_level(op_level), .op_la(op_la), .op_fc(op_fc),
+	.op_fcmask(op_fcmask), .op_done(op_done), .op_desc_addr(op_desc_addr), .wpend(mmu_wpend),
+	.reg_we(reg_we), .reg_sel(reg_sel), .reg_wdata_hi(reg_wdata_hi), .reg_wdata_lo(reg_wdata_lo),
+	.reg_fd(reg_fd), .cfg_err(cfg_err), .tc(tc), .srp_hi(srp_hi), .srp_lo(srp_lo),
+	.crp_hi(crp_hi), .crp_lo(crp_lo), .tt0(tt0), .tt1(tt1), .mmusr(mmusr),
+	.w_req(w_req), .w_addr(w_addr), .w_rw(w_rw), .w_wdata(w_wdata), .w_ack(w_ack),
+	.w_rdata(w_rdata), .w_berr(w_berr), .w_active(w_active), .busy(mmu_busy)
+);
+end else begin : g_mmu
 ap030_mmu mmu (
 	.clk(clk), .ce(ce), .rst(rst),
 	.tr_la(tr_la), .tr_fc(tr_fc), .tr_rw(tr_rw), .tr_rmc(tr_rmc), .mmudis(mmudis),
@@ -180,6 +197,7 @@ ap030_mmu mmu (
 	.w_req(w_req), .w_addr(w_addr), .w_rw(w_rw), .w_wdata(w_wdata), .w_ack(w_ack),
 	.w_rdata(w_rdata), .w_berr(w_berr), .w_active(w_active), .busy(mmu_busy)
 );
+end endgenerate
 
 //---------------------------------------------------------------------------
 // caches

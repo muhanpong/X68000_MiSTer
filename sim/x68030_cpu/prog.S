@@ -14,6 +14,7 @@
         .equ    IRQCNT,   0x3008
         .equ    RESUME,   0x300C
         .equ    SAVESP,   0x3010
+        .equ    MMUREGS,  0x3020
 
         .equ    DMABUF,   0x80000
         .equ    DMAFLAG,  0x80100
@@ -146,8 +147,29 @@ start:
         addq.w  #1,%d1
         dbra    %d0,13b
 
-        | ---- pass ------------------------------------------------------
+        | ---- 7: MC68EC030: PMOVE to TC/CRP stores and translates nothing
+        | (IPLROM 1.3 enables a table and compares to find an MMU)
         move.w  #7,CHK(%a5)
+        move.l  #0x13579BDF,0x80400     | what a translation would read at $400
+        lea     MMUREGS,%a0
+        move.l  #0x7FFF0001,(%a0)       | CRP: no limit, page descriptor: every
+        move.l  #0x00080000,4(%a0)      |   address maps to itself + $80000
+        move.l  #0x80C0AA00,8(%a0)      | TC: enabled, 4 KB pages, TIA 10, TIB 10
+        pmove   (%a0),%crp
+        pmove   8(%a0),%tc
+        move.l  0x400,%d0               | must be the code at $400
+        pmove   %tc,16(%a0)
+        clr.l   12(%a0)
+        pmove   12(%a0),%tc
+        cmp.l   #0x13579BDF,%d0
+        beq     fail7
+        cmp.l   0x400,%d0
+        bne     fail7
+        cmp.l   #0x80C0AA00,16(%a0)     | the value is kept
+        bne     fail7
+
+        | ---- pass ------------------------------------------------------
+        move.w  #8,CHK(%a5)
         move.l  #1,RESULT(%a5)
 14:     bra     14b
 
@@ -210,3 +232,5 @@ fail5:  move.l  #5,RESULT(%a5)
         bra     fail5
 fail6:  move.l  #6,RESULT(%a5)
         bra     fail6
+fail7:  move.l  #7,RESULT(%a5)
+        bra     fail7

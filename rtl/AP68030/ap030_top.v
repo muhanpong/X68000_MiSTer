@@ -27,7 +27,9 @@ module ap030_top
 	// set and on the falling edge that follows each of them, so ce every
 	// second clk runs it at half the clk rate, every fourth at a quarter.
 	// USE_CE = 0: ce is not used (every edge, as before).
-	parameter USE_CE = 0
+	parameter USE_CE = 0,
+	// EC030 = 1: MC68EC030, no address translation (ap030_mmu_ec)
+	parameter EC030 = 0
 )
 (
 	input             clk,
@@ -226,7 +228,7 @@ ap030_core #(.PCREL_PROGRAM_SPACE(PCREL_PROGRAM_SPACE)) core (
 	.nmi_vec_nocache(nmi_vec_nocache), .fetch_lazy(fetch_lazy)
 );
 
-ap030_memsys #(.FAST_PORT(FAST_PORT)) memsys (
+ap030_memsys #(.FAST_PORT(FAST_PORT), .EC030(EC030)) memsys (
 	.clk(clk), .ce(ce_r), .ce_f(ce_f), .rst(rst),
 	.cacr(cacr), .cacr_ci(cacr_ci), .cacr_cei(cacr_cei), .cacr_cd(cacr_cd), .cacr_ced(cacr_ced),
 	.caar_idx(caar_idx), .cdis(cdis_s), .mmudis(mmudis_s), .halted(halted),

@@ -122,7 +122,7 @@ always @(posedge clk) begin
 	snp_a    <= dma_addr;
 end
 
-ap030_top #(.USE_CE(1)) cpu
+ap030_top #(.USE_CE(1), .EC030(1)) cpu
 (
 	.clk(clk), .ce(cpu_ce),
 	.a(cpu_a), .fc(cpu_fc), .siz(cpu_siz), .rw(cpu_rw), .rmc_n(),

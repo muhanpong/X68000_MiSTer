@@ -215,10 +215,12 @@ always @(posedge clk) begin
 	end
 	if (halted) begin
 		$display("ERROR: processor halted (double bus fault), PC %08x", pc);
+		errors = errors + 1;
 		$finish;
 	end
 	if (cycles == limit) begin
 		$display("ERROR: timeout, PC %08x", pc);
+		errors = errors + 1;
 		$finish;
 	end
 end

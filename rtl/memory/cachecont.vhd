@@ -8,7 +8,8 @@ generic(
 	brsize	:integer	:=8;
 	brblocks	:integer	:=4;
 	refint	:integer	:=3;
-	refcnt	:integer	:=64
+	refcnt	:integer	:=64;
+	brfill	:integer	:=0		-- 1: block-read fill flags as runs (cacheext fillrange), for area
 );
 port(
 	b_addr	:in std_logic_vector(awidth-1 downto 0);
@@ -371,7 +372,8 @@ signal	rmw_state	:rmwstate_t;
 component cacheext
 generic(
 	awidth	:integer	:=8;
-	cdcfilt	:integer	:=1
+	cdcfilt	:integer	:=1;
+	fillrange	:integer	:=0
 );
 port(
 	wraddr	:in std_logic_vector(awidth-1 downto 0);
@@ -1276,7 +1278,7 @@ begin
 	bfaddr<=b_addr(brsize-1 downto 0);
 
 	bcgen	:for i in 0 to brblocks-1 generate
-		brcache_extF0	:cacheext generic map(brsize) port map(ramaddrrc(brsize-1 downto 0),brcache_extwr(i),brcache_clr(i),brcache_busyv(i),bfaddr,brcache_ext(i),'1',rclk, ram_ce, sclk, sys_ce, rstn);
+		brcache_extF0	:cacheext generic map(brsize,1,brfill) port map(ramaddrrc(brsize-1 downto 0),brcache_extwr(i),brcache_clr(i),brcache_busyv(i),bfaddr,brcache_ext(i),'1',rclk, ram_ce, sclk, sys_ce, rstn);
 		BRcache0h:CACHEMEMN generic map(brsize,8)port map(ramaddrrc(brsize-1 downto 0),b_addr(brsize-1 downto 0),rclk,sclk,brwdath,b_wdatm(15 downto 8),brwr(i),brwrb(i)(1) and ram_ce,open,brdath(i));
 		BRcache0l:CACHEMEMN generic map(brsize,8)port map(ramaddrrc(brsize-1 downto 0),b_addr(brsize-1 downto 0),rclk,sclk,brwdatl,b_wdatm(7 downto 0),brwr(i),brwrb(i)(0) and ram_ce,open,brdatl(i));
 	end generate;

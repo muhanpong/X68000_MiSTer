@@ -25,7 +25,7 @@ verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTH -Wno-TIME
   -Wno-CASEINCOMPLETE --output-split 20000 --output-split-cfuncs 500 -CFLAGS -O1 \
   -I$AP -I$AP/core --top-module tb --Mdir build/obj -o tb_x68030 \
   tb.sv $RTL/x68030/x68030_cpu.v build/intcont.v \
-  $AP/ap030_top.v $AP/ap030_core.v $AP/ap030_memsys.v $AP/ap030_mmu.v $AP/ap030_cache.v \
+  $AP/ap030_top.v $AP/ap030_core.v $AP/ap030_memsys.v $AP/ap030_mmu.v $AP/ap030_mmu_ec.v $AP/ap030_cache.v \
   $AP/ap030_bus.v $AP/ap030_alu.v $AP/ap030_muldiv.v $AP/ap030_regfile.v \
   > build/build.log 2>&1 || { grep -E "^%Error" build/build.log | head -20; exit 1; }
 
