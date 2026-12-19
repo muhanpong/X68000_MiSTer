@@ -9,7 +9,6 @@ set_false_path -from {*grpal:gpal|gpram:*~portb_we_reg}
 # reads (the entity has no port B write). As above, no path from port B's
 # write enable register is real.
 set_false_path -from {*|CACHEMEMWN:*|*~PORT_B_WRITE_ENABLE_REG}
-set_false_path -from {*|CACHEMEMWN:*|*~portb_we_reg}
 
 # The CRTC's field parity is vaddrmod's bit 0 in interlaced modes and reaches
 # cachecont through the same logic as vidcont's vaddr, which X68000.sdc gives
@@ -19,3 +18,9 @@ set_false_path -from {*|CACHEMEMWN:*|*~portb_we_reg}
 # synchronizer registers against three).
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|x68k_native_crtc:CRTC|field_sync[1]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -setup 2
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|x68k_native_crtc:CRTC|field_sync[1]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -hold 1
+
+# vidcont's scroll latches (t/g0-g3 _voffset_lat) load only at vpstart and
+# hcomp, the clock edges at which vaddr changes, and are added to vaddrmod in
+# the next line's address: the same two clocks into cachecont as vaddr.
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|*_voffset_lat[*]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -setup 2
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|*_voffset_lat[*]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -hold 1
