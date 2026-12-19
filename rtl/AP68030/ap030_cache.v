@@ -5,9 +5,10 @@
 //                                                                          //
 // 16 lines of four longword entries, direct mapped by A7:A4, one valid     //
 // bit per entry, tag = A31:A8 plus the function code bits (FC2 for the     //
-// instruction cache, FC2-FC0 for the data cache).  Tags and valid bits     //
-// live in flip-flops so a hit is known in the lookup clock; the data array  //
-// is a byte-writable RAM read one clock later.                             //
+// instruction cache, FC2-FC0 for the data cache).  Valid bits live in      //
+// flip-flops and tags in an MLAB read asynchronously, so a hit is known in //
+// the lookup clock; the data array is a byte-writable RAM read one clock   //
+// later.  (X68000 core: tags moved from flip-flops to the MLAB.)           //
 //                                                                          //
 // The write path implements UM 6.1.2.1: hits are always updated (even when  //
 // frozen), a tag miss with WA set replaces the tag for an aligned longword  //
@@ -68,8 +69,7 @@ module ap030_cache
 	input       [7:2] clr_index     // CAAR bits 7:2
 );
 
-reg [23:0]        tag_la [0:15];
-reg [FC_BITS-1:0] tag_fc [0:15];
+localparam TW = 24 + FC_BITS;
 reg  [3:0]        valid  [0:15];
 
 wire [3:0] lk_idx = lk_la[7:4];
@@ -82,7 +82,8 @@ wire [1:0] wr_ent = wr_la[3:2];
 wire [3:0]         cmp_idx = fi_we ? fi_addr[7:4]        : wr_we ? wr_idx               : lk_idx;
 wire [23:0]        cmp_la  = fi_we ? fi_addr[31:8]       : wr_we ? wr_la[31:8]          : lk_la[31:8];
 wire [FC_BITS-1:0] cmp_fc  = fi_we ? fi_fc[2 -: FC_BITS] : wr_we ? wr_fc[2 -: FC_BITS]  : lk_fc[2 -: FC_BITS];
-wire               cmp_tag_hit = (tag_la[cmp_idx] == cmp_la) && (tag_fc[cmp_idx] == cmp_fc);
+wire [TW-1:0]      tag_rd;
+wire               cmp_tag_hit = (tag_rd == {cmp_la, cmp_fc});
 
 assign lk_tag_hit    = cmp_tag_hit;
 assign lk_hit        = cmp_tag_hit && valid[lk_idx][lk_ent];
@@ -145,10 +146,6 @@ always @(posedge clk) begin
 	if (rst || (ce && clr_all)) begin
 		for (i = 0; i < 16; i = i + 1) valid[i] <= 4'd0;
 	end else begin
-		if (ce && !cmp_tag_hit && (fi_we || wr_alloc)) begin
-			tag_la[cmp_idx] <= cmp_la;
-			tag_fc[cmp_idx] <= cmp_fc;
-		end
 		if (ce && clr_entry) valid[clr_index[7:4]][clr_index[3:2]] <= 1'b0;
 		if (ce && fi_we) begin
 			if (cmp_tag_hit) begin
@@ -172,6 +169,23 @@ always @(posedge clk) begin
 		if (snp_we) valid[snp_la[7:4]][snp_la[3:2]] <= 1'b0;
 	end
 end
+// Tags (A31:A8 and the FC bits) live in an MLAB read asynchronously at
+// cmp_idx. An MLAB read of the entry being written is undefined in that
+// clock, so a tag is written one clock after the replacement is decided
+// (pend) and is read from pend_tag until it is: tag_rd is always what the
+// tag array holds after the last replacement, as with flip-flops.
+wire tag_we = ce && !cmp_tag_hit && (fi_we || wr_alloc) && !(rst || clr_all);
+(* ramstyle = "MLAB, no_rw_check" *) reg [TW-1:0] tag [0:15];
+reg          pend = 1'b0;
+reg [3:0]    pend_idx;
+reg [TW-1:0] pend_tag;
+always @(posedge clk) begin
+	if (pend) tag[pend_idx] <= pend_tag;
+	pend <= tag_we;
+	if (tag_we) begin pend_idx <= cmp_idx; pend_tag <= {cmp_la, cmp_fc}; end
+end
+assign tag_rd = (pend && pend_idx == cmp_idx) ? pend_tag : tag[cmp_idx];
+
 // the data array: fills write whole longwords, updates write byte lanes
 wire [5:0]  ram_wa = fi_we ? fi_a : wr_a;
 wire [31:0] ram_wd = fi_we ? fi_data : wr_data;
@@ -186,7 +200,7 @@ end
 
 integer k;
 initial begin
-	for (k = 0; k < 16; k = k + 1) begin tag_la[k] = 24'd0; tag_fc[k] = {FC_BITS{1'b0}}; valid[k] = 4'd0; end
+	for (k = 0; k < 16; k = k + 1) begin tag[k] = {TW{1'b0}}; valid[k] = 4'd0; end
 	for (k = 0; k < 64; k = k + 1) begin d0[k] = 8'd0; d1[k] = 8'd0; d2[k] = 8'd0; d3[k] = 8'd0; end
 end
 
