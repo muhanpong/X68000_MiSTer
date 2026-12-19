@@ -1,6 +1,7 @@
 # X68030 build: files.qip with the shared-engine DMAC (dmac_shared.qip) in
-# place of dmac.qip and the patched jt51 (rtl/sound/jt51_030) in place of
-# rtl/sound/jt51; keep the rest in step with files.qip.
+# place of dmac.qip, the patched jt51 (rtl/sound/jt51_030) in place of
+# rtl/sound/jt51 and rtc030.qip in place of rtc.qip; keep the rest in step
+# with files.qip (and the QIP list at the end of X68030.qsf with this).
 set_global_assignment -name QIP_FILE  rtl/FX68K/fx68k.qip
 set_global_assignment -name QIP_FILE  rtl/cycV/cycv.qip
 set_global_assignment -name QIP_FILE  rtl/DMAC/dmac_shared.qip
