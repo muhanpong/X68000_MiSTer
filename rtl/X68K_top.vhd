@@ -1675,7 +1675,8 @@ component diskemu
 generic(
 	fclkfreq		:integer	:=10000;
 	sclkfreq		:integer	:=10000;
-	fdwait	:integer	:=10
+	fdwait	:integer	:=10;
+	LEAN			:integer	:=0
 );
 port(
 
@@ -4961,7 +4962,7 @@ begin
 	SASI_MSGf <= SASI_MSG;
 	SASI_RSTf <= SASI_RST;
 	
-	DISKE_D88	:diskemu generic map(FCFREQ,SCFREQ,10) port map(
+	DISKE_D88	:diskemu generic map(FCFREQ,SCFREQ,10,CPU030) port map(	-- LEAN in the X68030 build
 
 	--SASI
 		sasi_din	=>SASI_H2C,

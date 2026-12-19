@@ -6,7 +6,11 @@ entity diskemu is
 generic(
 	fclkfreq		:integer	:=10000;
 	sclkfreq		:integer	:=10000;
-	fdwait	:integer	:=10
+	fdwait	:integer	:=10;
+	-- 1 (X68030 build): the SASI/SxSI LBA outputs from cur_slbaN and a valid
+	-- bit, and the capacity patch with one decrement (the MillieX68000 Pocket
+	-- port's report 2.3 "slba" and "cap"); the same outputs, less logic
+	LEAN			:integer	:=0
 );
 port(
 
@@ -378,7 +382,8 @@ signal	sasi2_rdreq2	:std_logic;
 signal	sasi2_wrreq2	:std_logic;
 signal	sasi2_syreq2	:std_logic;
 signal	sasi2_bufodat	:std_logic_vector(7 downto 0);
-signal	lba_sasi2		:std_logic_vector(31 downto 0);
+signal	lba_sasi2, lba_sasi2_q		:std_logic_vector(31 downto 0);
+signal	slba_v2	:std_logic;	-- LEAN: cur_slba2 loaded since reset
 
 signal	sasien3		:std_logic;
 signal	sasi3_cap		:std_logic_vector(63 downto 0);
@@ -396,7 +401,8 @@ signal	sasi3_rdreq2	:std_logic;
 signal	sasi3_wrreq2	:std_logic;
 signal	sasi3_syreq2	:std_logic;
 signal	sasi3_bufodat	:std_logic_vector(7 downto 0);
-signal	lba_sasi3		:std_logic_vector(31 downto 0);
+signal	lba_sasi3, lba_sasi3_q		:std_logic_vector(31 downto 0);
+signal	slba_v3	:std_logic;	-- LEAN: cur_slba3 loaded since reset
 
 signal	sasien4		:std_logic;
 signal	sasi4_cap		:std_logic_vector(63 downto 0);
@@ -414,7 +420,8 @@ signal	sasi4_rdreq2	:std_logic;
 signal	sasi4_wrreq2	:std_logic;
 signal	sasi4_syreq2	:std_logic;
 signal	sasi4_bufodat	:std_logic_vector(7 downto 0);
-signal	lba_sasi4		:std_logic_vector(31 downto 0);
+signal	lba_sasi4, lba_sasi4_q		:std_logic_vector(31 downto 0);
+signal	slba_v4	:std_logic;	-- LEAN: cur_slba4 loaded since reset
 
 signal	sasien5		:std_logic;
 signal	sasi5_cap		:std_logic_vector(63 downto 0);
@@ -432,7 +439,8 @@ signal	sasi5_rdreq2	:std_logic;
 signal	sasi5_wrreq2	:std_logic;
 signal	sasi5_syreq2	:std_logic;
 signal	sasi5_bufodat	:std_logic_vector(7 downto 0);
-signal	lba_sasi5		:std_logic_vector(31 downto 0);
+signal	lba_sasi5, lba_sasi5_q		:std_logic_vector(31 downto 0);
+signal	slba_v5	:std_logic;	-- LEAN: cur_slba5 loaded since reset
 
 --SASI
 signal	sasien		:std_logic;
@@ -467,6 +475,8 @@ signal	mist_bufpat	:std_logic_vector(7 downto 0);
 signal	patch_sel	:std_logic;
 signal	patch_dat	:std_logic_vector(7 downto 0);
 signal	cap_blk_m1	:std_logic_vector(31 downto 0);
+signal	cap_blk_m1_a	:std_logic_vector(31 downto 0);
+signal	cap_sel	:std_logic_vector(22 downto 0);
 signal	lba0_fetch	:std_logic;
 signal	sasisectwr	:std_logic;
 signal	sasibufwr	:std_logic;
@@ -480,7 +490,8 @@ signal	sasi_rdreq2	:std_logic;
 signal	sasi_wrreq2	:std_logic;
 signal	sasi_syreq2	:std_logic;
 signal	sasi_bufodat	:std_logic_vector(7 downto 0);
-signal	lba_sasi		:std_logic_vector(31 downto 0);
+signal	lba_sasi, lba_sasi_q		:std_logic_vector(31 downto 0);
+signal	slba_v	:std_logic;	-- LEAN: cur_slba loaded since reset
 signal	cur_slba		:std_logic_vector(31 downto 0);
 
 --SRAM
@@ -693,6 +704,15 @@ end component;
 begin
 
 	initdone<=rstn;
+
+	-- lba_sasiN_q is a second register loaded with cur_slbaN's value wherever cur_slbaN is loaded,
+	-- and 0 before the first load (cur_slbaN resets to all ones). LEAN: the same value from
+	-- cur_slbaN and a valid bit (MillieX68000 Pocket port, report 2.3 "slba").
+	lba_sasi<=lba_sasi_q when LEAN=0 else cur_slba when slba_v='1' else (others=>'0');
+	lba_sasi2<=lba_sasi2_q when LEAN=0 else cur_slba2 when slba_v2='1' else (others=>'0');
+	lba_sasi3<=lba_sasi3_q when LEAN=0 else cur_slba3 when slba_v3='1' else (others=>'0');
+	lba_sasi4<=lba_sasi4_q when LEAN=0 else cur_slba4 when slba_v4='1' else (others=>'0');
+	lba_sasi5<=lba_sasi5_q when LEAN=0 else cur_slba5 when slba_v5='1' else (others=>'0');
 
 	wc	:wrotecont generic map(sclkfreq,3000) port map(
 		wrgate	=>not fdc_wrenn,
@@ -2654,10 +2674,16 @@ begin
 	end process;
 
 	-- (imgsize/512)-1 del canal SXSI activo
-	cap_blk_m1<=	(("000000000" & sasi2_cap(31 downto 9)) - 1) when emustate=es_sasi2 else
+	cap_blk_m1_a<=	(("000000000" & sasi2_cap(31 downto 9)) - 1) when emustate=es_sasi2 else
 					(("000000000" & sasi3_cap(31 downto 9)) - 1) when emustate=es_sasi3 else
 					(("000000000" & sasi4_cap(31 downto 9)) - 1) when emustate=es_sasi4 else
 					(("000000000" & sasi5_cap(31 downto 9)) - 1);
+	-- LEAN: the same priority mux, one decrement after it (MillieX68000 Pocket port, report 2.3 "cap")
+	cap_sel<=	sasi2_cap(31 downto 9) when emustate=es_sasi2 else
+				sasi3_cap(31 downto 9) when emustate=es_sasi3 else
+				sasi4_cap(31 downto 9) when emustate=es_sasi4 else
+				sasi5_cap(31 downto 9);
+	cap_blk_m1<=cap_blk_m1_a when LEAN=0 else ("000000000" & cap_sel) - 1;
 
 	lba0_fetch<=	'1' when emustate=es_sasi2 and lba_sasi2=x"00000000" else
 					'1' when emustate=es_sasi3 and lba_sasi3=x"00000000" else
@@ -2746,7 +2772,8 @@ begin
 		if rising_edge(sclk) then
 			if(rstn='0')then
 				sasibufstate<=ss_idle;
-				lba_sasi<=(others=>'0');
+				lba_sasi_q<=(others=>'0');
+				slba_v<='0';
 				cur_slba<=(others=>'1');
 				wrote:='0';
 				mist_rd(bit_sasi)<='0';
@@ -2769,7 +2796,8 @@ begin
 									sasibufstate<=ss_rwrite;
 								else
 									cur_slba<='0' & sasi_lba(31 downto 1);
-									lba_sasi<='0' & sasi_lba(31 downto 1);
+									lba_sasi_q<='0' & sasi_lba(31 downto 1);
+									slba_v<='1';
 									mist_rd(bit_sasi)<='1';
 									sasibufstate<=ss_read;
 								end if;
@@ -2786,7 +2814,8 @@ begin
 									sasibufstate<=ss_write;
 								else
 									cur_slba<='0' & sasi_lba(31 downto 1);
-									lba_sasi<='0' & sasi_lba(31 downto 1);
+									lba_sasi_q<='0' & sasi_lba(31 downto 1);
+									slba_v<='1';
 									mist_rd(bit_sasi)<='1';
 									sasibufstate<=ss_wread;
 								end if;
@@ -2808,7 +2837,8 @@ begin
 						if(mist_ack(bit_sasi)='0')then
 							wrote:='0';
 							cur_slba<='0' & sasi_lba(31 downto 1);
-							lba_sasi<='0' & sasi_lba(31 downto 1);
+							lba_sasi_q<='0' & sasi_lba(31 downto 1);
+							slba_v<='1';
 							mist_rd(bit_sasi)<='1';
 							sasibufstate<=ss_read;
 						end if;
@@ -2830,7 +2860,8 @@ begin
 					when ss_write2 =>
 						if(mist_ack(bit_sasi)='0')then
 							cur_slba<='0' & sasi_lba(31 downto 1);
-							lba_sasi<='0' & sasi_lba(31 downto 1);
+							lba_sasi_q<='0' & sasi_lba(31 downto 1);
+							slba_v<='1';
 							mist_rd(bit_sasi)<='1';
 							wrote:='0';
 							sasibufstate<=ss_wread;
@@ -3069,7 +3100,8 @@ begin
 		if rising_edge(sclk) then
 			if(rstn='0')then
 				sasibufstate2<=ss_idle;
-				lba_sasi2<=(others=>'0');
+				lba_sasi2_q<=(others=>'0');
+				slba_v2<='0';
 				cur_slba2<=(others=>'1');
 				wrote:='0';
 				mist_rd(bit_sasi2)<='0';
@@ -3092,7 +3124,8 @@ begin
 									sasibufstate2<=ss_rwrite;
 								else
 									cur_slba2<=sasi2_lba;
-									lba_sasi2<=sasi2_lba;
+									lba_sasi2_q<=sasi2_lba;
+									slba_v2<='1';
 									mist_rd(bit_sasi2)<='1';
 									sasibufstate2<=ss_read;
 								end if;
@@ -3110,7 +3143,8 @@ begin
 									sasibufstate2<=ss_write;
 								else
 									cur_slba2<=sasi2_lba;
-									lba_sasi2<=sasi2_lba;
+									lba_sasi2_q<=sasi2_lba;
+									slba_v2<='1';
 									mist_rd(bit_sasi2)<='1';
 									sasibufstate2<=ss_wread;
 								end if;
@@ -3132,7 +3166,8 @@ begin
 						if(mist_ack(bit_sasi2)='0')then
 							wrote:='0';
 							cur_slba2<=sasi2_lba;
-							lba_sasi2<=sasi2_lba;
+							lba_sasi2_q<=sasi2_lba;
+							slba_v2<='1';
 							mist_rd(bit_sasi2)<='1';
 							sasibufstate2<=ss_read;
 						end if;
@@ -3154,7 +3189,8 @@ begin
 					when ss_write2 =>
 						if(mist_ack(bit_sasi2)='0')then
 							cur_slba2<=sasi2_lba;
-							lba_sasi2<=sasi2_lba;
+							lba_sasi2_q<=sasi2_lba;
+							slba_v2<='1';
 							mist_rd(bit_sasi2)<='1';
 							wrote:='0';
 							sasibufstate2<=ss_wread;
@@ -3197,7 +3233,8 @@ begin
 		if rising_edge(sclk) then
 			if(rstn='0')then
 				sasibufstate3<=ss_idle;
-				lba_sasi3<=(others=>'0');
+				lba_sasi3_q<=(others=>'0');
+				slba_v3<='0';
 				cur_slba3<=(others=>'1');
 				wrote:='0';
 				mist_rd(bit_sasi3)<='0';
@@ -3220,7 +3257,8 @@ begin
 									sasibufstate3<=ss_rwrite;
 								else
 									cur_slba3<=sasi3_lba;
-									lba_sasi3<=sasi3_lba;
+									lba_sasi3_q<=sasi3_lba;
+									slba_v3<='1';
 									mist_rd(bit_sasi3)<='1';
 									sasibufstate3<=ss_read;
 								end if;
@@ -3238,7 +3276,8 @@ begin
 									sasibufstate3<=ss_write;
 								else
 									cur_slba3<=sasi3_lba;
-									lba_sasi3<=sasi3_lba;
+									lba_sasi3_q<=sasi3_lba;
+									slba_v3<='1';
 									mist_rd(bit_sasi3)<='1';
 									sasibufstate3<=ss_wread;
 								end if;
@@ -3260,7 +3299,8 @@ begin
 						if(mist_ack(bit_sasi3)='0')then
 							wrote:='0';
 							cur_slba3<=sasi3_lba;
-							lba_sasi3<=sasi3_lba;
+							lba_sasi3_q<=sasi3_lba;
+							slba_v3<='1';
 							mist_rd(bit_sasi3)<='1';
 							sasibufstate3<=ss_read;
 						end if;
@@ -3282,7 +3322,8 @@ begin
 					when ss_write2 =>
 						if(mist_ack(bit_sasi3)='0')then
 							cur_slba3<=sasi3_lba;
-							lba_sasi3<=sasi3_lba;
+							lba_sasi3_q<=sasi3_lba;
+							slba_v3<='1';
 							mist_rd(bit_sasi3)<='1';
 							wrote:='0';
 							sasibufstate3<=ss_wread;
@@ -3325,7 +3366,8 @@ begin
 		if rising_edge(sclk) then
 			if(rstn='0')then
 				sasibufstate4<=ss_idle;
-				lba_sasi4<=(others=>'0');
+				lba_sasi4_q<=(others=>'0');
+				slba_v4<='0';
 				cur_slba4<=(others=>'1');
 				wrote:='0';
 				mist_rd(bit_sasi4)<='0';
@@ -3348,7 +3390,8 @@ begin
 									sasibufstate4<=ss_rwrite;
 								else
 									cur_slba4<=sasi4_lba;
-									lba_sasi4<=sasi4_lba;
+									lba_sasi4_q<=sasi4_lba;
+									slba_v4<='1';
 									mist_rd(bit_sasi4)<='1';
 									sasibufstate4<=ss_read;
 								end if;
@@ -3366,7 +3409,8 @@ begin
 									sasibufstate4<=ss_write;
 								else
 									cur_slba4<=sasi4_lba;
-									lba_sasi4<=sasi4_lba;
+									lba_sasi4_q<=sasi4_lba;
+									slba_v4<='1';
 									mist_rd(bit_sasi4)<='1';
 									sasibufstate4<=ss_wread;
 								end if;
@@ -3388,7 +3432,8 @@ begin
 						if(mist_ack(bit_sasi4)='0')then
 							wrote:='0';
 							cur_slba4<=sasi4_lba;
-							lba_sasi4<=sasi4_lba;
+							lba_sasi4_q<=sasi4_lba;
+							slba_v4<='1';
 							mist_rd(bit_sasi4)<='1';
 							sasibufstate4<=ss_read;
 						end if;
@@ -3410,7 +3455,8 @@ begin
 					when ss_write2 =>
 						if(mist_ack(bit_sasi4)='0')then
 							cur_slba4<=sasi4_lba;
-							lba_sasi4<=sasi4_lba;
+							lba_sasi4_q<=sasi4_lba;
+							slba_v4<='1';
 							mist_rd(bit_sasi4)<='1';
 							wrote:='0';
 							sasibufstate4<=ss_wread;
@@ -3453,7 +3499,8 @@ begin
 		if rising_edge(sclk) then
 			if(rstn='0')then
 				sasibufstate5<=ss_idle;
-				lba_sasi5<=(others=>'0');
+				lba_sasi5_q<=(others=>'0');
+				slba_v5<='0';
 				cur_slba5<=(others=>'1');
 				wrote:='0';
 				mist_rd(bit_sasi5)<='0';
@@ -3476,7 +3523,8 @@ begin
 									sasibufstate5<=ss_rwrite;
 								else
 									cur_slba5<=sasi5_lba;
-									lba_sasi5<=sasi5_lba;
+									lba_sasi5_q<=sasi5_lba;
+									slba_v5<='1';
 									mist_rd(bit_sasi5)<='1';
 									sasibufstate5<=ss_read;
 								end if;
@@ -3494,7 +3542,8 @@ begin
 									sasibufstate5<=ss_write;
 								else
 									cur_slba5<=sasi5_lba;
-									lba_sasi5<=sasi5_lba;
+									lba_sasi5_q<=sasi5_lba;
+									slba_v5<='1';
 									mist_rd(bit_sasi5)<='1';
 									sasibufstate5<=ss_wread;
 								end if;
@@ -3516,7 +3565,8 @@ begin
 						if(mist_ack(bit_sasi5)='0')then
 							wrote:='0';
 							cur_slba5<=sasi5_lba;
-							lba_sasi5<=sasi5_lba;
+							lba_sasi5_q<=sasi5_lba;
+							slba_v5<='1';
 							mist_rd(bit_sasi5)<='1';
 							sasibufstate5<=ss_read;
 						end if;
@@ -3538,7 +3588,8 @@ begin
 					when ss_write2 =>
 						if(mist_ack(bit_sasi5)='0')then
 							cur_slba5<=sasi5_lba;
-							lba_sasi5<=sasi5_lba;
+							lba_sasi5_q<=sasi5_lba;
+							slba_v5<='1';
 							mist_rd(bit_sasi5)<='1';
 							wrote:='0';
 							sasibufstate5<=ss_wread;
