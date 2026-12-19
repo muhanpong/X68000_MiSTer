@@ -173,7 +173,7 @@ pll pll
 	.locked(pll_locked)
 );
 
-x68k_video_clock video_clock (
+x68k_video_clock #(.LEAN_CFG(CPU030)) video_clock (
     .refclk(CLK_50M), .mgmt_clk(clk_sys), .reset_n(pll_locked),
     .mode(rt_mode), .v60(status[33]), .clk_video(clk_scan),
     .ready(scan_ready), .active_mode(scan_mode)

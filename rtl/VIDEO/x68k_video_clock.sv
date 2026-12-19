@@ -1,4 +1,10 @@
-module x68k_video_clock (
+module x68k_video_clock #(
+    // 1: pll_cfg_c, a copy of the framework's cut-down PLL writer
+    // (sys/pll_cfg/pll_cfg_hdmi.v) for C counter 0, in place of the full
+    // pll_cfg. This module only writes M, C0, K and START, which both handle
+    // alike (sim/pll_cfg); the cut-down one is smaller.
+    parameter LEAN_CFG = 0
+) (
     input refclk, mgmt_clk, reset_n,
     input [3:0] mode,
     input v60,
@@ -14,11 +20,18 @@ module x68k_video_clock (
     pll_native pll_inst (.refclk(refclk), .rst(~reset_n),
         .outclk_0(clk_video), .locked(locked),
         .reconfig_to_pll(to_pll), .reconfig_from_pll(from_pll));
-    pll_cfg reconfig (.mgmt_clk(mgmt_clk), .mgmt_reset(~reset_n),
-        .mgmt_read(1'b0), .mgmt_readdata(),
-        .mgmt_waitrequest(waitrequest), .mgmt_address(address),
-        .mgmt_write(write), .mgmt_writedata(data),
-        .reconfig_to_pll(to_pll), .reconfig_from_pll(from_pll));
+    generate if (LEAN_CFG) begin : g_lean
+        pll_cfg_c #(.CNT(0)) reconfig (.mgmt_clk(mgmt_clk), .mgmt_reset(~reset_n),
+            .mgmt_waitrequest(waitrequest), .mgmt_address(address),
+            .mgmt_write(write), .mgmt_writedata(data),
+            .reconfig_to_pll(to_pll), .reconfig_from_pll(from_pll));
+    end else begin : g_full
+        pll_cfg reconfig (.mgmt_clk(mgmt_clk), .mgmt_reset(~reset_n),
+            .mgmt_read(1'b0), .mgmt_readdata(),
+            .mgmt_waitrequest(waitrequest), .mgmt_address(address),
+            .mgmt_write(write), .mgmt_writedata(data),
+            .reconfig_to_pll(to_pll), .reconfig_from_pll(from_pll));
+    end endgenerate
 
     function automatic [1:0] family(input [3:0] m, input boost);
         if (m[1:0] == 3) family = 2'd2;
