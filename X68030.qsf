@@ -229,7 +229,7 @@ set_global_assignment -name QIP_FILE rtl/MFP/KBIF/ktbln_m.qip
 set_global_assignment -name QIP_FILE rtl/SCC/scc.qip
 set_global_assignment -name QIP_FILE rtl/rtc/rtc030.qip
 set_global_assignment -name QIP_FILE rtl/sound/sound.qip
-set_global_assignment -name QIP_FILE rtl/sound/jt51/jt51.qip
+set_global_assignment -name QIP_FILE rtl/sound/jt51_030/jt51.qip
 set_global_assignment -name QIP_FILE rtl/sound/IKAOPM/IKAOPM.qip
 set_global_assignment -name QIP_FILE rtl/SPRITE/sprite.qip
 set_global_assignment -name QIP_FILE rtl/USART/usart.qip
