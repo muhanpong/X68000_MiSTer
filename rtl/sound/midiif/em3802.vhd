@@ -8,7 +8,11 @@ entity em3802 is
         sysclk : integer := 10000;  -- System clock frequency (default: 10 kHz)
         oscm   : integer := 1000;   -- Master oscillator frequency (default: 1 kHz)
         oscf   : integer := 614;    -- Oscillator fine-tuning frequency (default: 614 Hz)
-        rstlen : integer := 32      -- Reset duration in clock cycles
+        rstlen : integer := 32;     -- Reset duration in clock cycles
+        -- 1: the MIDI clock interpolation's division by the rate as a
+        -- multiply by its reciprocal (recip_div below, one DSP block in place
+        -- of a divider); the quotient is the same
+        DIVMUL : integer := 0
     );
     port(
         ADDR   : in std_logic_vector(2 downto 0); -- Address input for accessing registers
@@ -230,6 +234,27 @@ signal interp_spacing :integer range 0 to 1048575;
 signal interp_countdown :integer range 0 to 1048575;
 signal interp_emitted :integer range 0 to 15;
 signal interp_due :integer range 0 to 16;
+-- recip_div begin (sim/em3802/run.sh checks this text)
+-- floor(x/r) as (x * ceil(2^24/r)) >> 24: exact for every x of 20 bits and
+-- r of 1 to 15 (r = 0 never divides: the rate 0 branch comes first)
+type recip_t is array(0 to 15) of std_logic_vector(24 downto 0);
+function recip_init return recip_t is
+	variable t :recip_t;
+begin
+	t(0):=(others=>'0');
+	for r in 1 to 15 loop
+		t(r):=conv_std_logic_vector((2**24+r-1)/r,25);
+	end loop;
+	return t;
+end function;
+constant recip :recip_t:=recip_init;
+function recip_div(x :integer range 0 to 1048575; r :integer range 0 to 15) return integer is
+	variable p :std_logic_vector(44 downto 0);
+begin
+	p:=conv_std_logic_vector(x,20)*recip(r);
+	return conv_integer(p(43 downto 24));
+end function;
+-- recip_div end
 signal rcounter :std_logic_vector(7 downto 0);
 signal recording_running :std_logic;
 signal pcounter :integer range -32768 to 32767;
@@ -1464,8 +1489,13 @@ begin
 					measured_now:=interp_measure;
 				end if;
 				if(interp_measured='1')then
-					interp_spacing<=measured_now/rate;
-					interp_countdown<=measured_now/rate;
+					if(DIVMUL/=0)then
+						interp_spacing<=recip_div(measured_now,rate);
+						interp_countdown<=recip_div(measured_now,rate);
+					else
+						interp_spacing<=measured_now/rate;
+						interp_countdown<=measured_now/rate;
+					end if;
 					if(interp_emitted<rate)then
 						missing:=rate-interp_emitted;
 					else

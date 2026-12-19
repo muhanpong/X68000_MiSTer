@@ -2697,7 +2697,8 @@ component em3802
 generic(
 	sysclk	:integer	:=10000;
 	oscm		:integer	:=1000;
-	oscf		:integer	:=614
+	oscf		:integer	:=614;
+	DIVMUL	:integer	:=0
 );
 port(
 	ADDR	:in std_logic_vector(2 downto 0);
@@ -4857,7 +4858,8 @@ begin
 	midi	:em3802 generic map(
 		sysclk	=>SCFREQ,
 		oscm		=>1000,
-		oscf		=>614
+		oscf		=>614,
+		DIVMUL	=>CPU030	-- X68030: reciprocal multiply in place of a divider
 	)port map(
 		ADDR	=>abus(3 downto 1),
 		DATIN	=>dbus(7 downto 0),

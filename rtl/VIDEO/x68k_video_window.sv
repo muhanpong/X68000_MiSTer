@@ -29,7 +29,18 @@ module x68k_video_window (
         ((hm == 0) ? (hrl ? 8'd48 : 8'd32) : (hm == 1) ? 8'd64 : 8'd96);
     wire [9:0] vn = is24 ? 10'd424 : hf_ovr ? 10'd512 : 10'd256;
 
+`ifdef X68030
+    // X68030 build: the eight-clock delay of the configuration (config_out)
+    // in an MLAB ring in place of eight 96-bit registers. Each clock the input
+    // is written at cfg_wp and the entry written seven clocks before (at
+    // cfg_wp + 1, never the one being written) is registered, so config_out is
+    // the input of eight clocks before, as cfg[7] is (sim/video_window).
+    (* ramstyle = "MLAB, no_rw_check" *) reg [95:0] cfg_ring [0:7];
+    reg [2:0] cfg_wp = 3'd0;
+    reg [95:0] cfg_q = 96'd0;
+`else
     reg [95:0] cfg [0:7];
+`endif
     reg [7:0] h_active_start [0:7], h_active_end [0:7];
     reg [7:0] h_total [0:5], h_width [0:7], h_active [1:4];
     reg [9:0] v_start [0:4], v_total [0:5], v_height [0:7], v_active [1:4];
@@ -51,18 +62,31 @@ module x68k_video_window (
         if (!reset_n) filled <= 0;
         else filled <= {filled[6:0],1'b1};
     assign valid = filled[7];
+`ifdef X68030
+    assign config_out = cfg_q;
+    always @(posedge clk) begin
+        cfg_ring[cfg_wp] <= config_in;
+        cfg_q <= cfg_ring[cfg_wp + 3'd1];
+        cfg_wp <= cfg_wp + 3'd1;
+    end
+`else
     assign config_out = cfg[7];
+`endif
     assign window_out = {h_active_start[7], h_active_end[7],
                          h_box_start, h_box_end, v_box_start, v_box_end};
 
     always @(posedge clk) begin
+`ifndef X68030
         cfg[0] <= {hm, vm, hrl, hf, ht, hs, hb, he, vt, vs, vb, ve, adj, ri};
+`endif
         h_active_start[0] <= ha; h_active_end[0] <= hz;
         h_total[0] <= ht; v_total[0] <= vt_ovr;
         v_start[0] <= vb_ovr; v_end <= ve_ovr;
         h_width[0] <= hn; v_height[0] <= vn;
         for (i=1; i<8; i=i+1) begin
+`ifndef X68030
             cfg[i] <= cfg[i-1];
+`endif
             h_active_start[i] <= h_active_start[i-1];
             h_active_end[i] <= h_active_end[i-1];
         end
