@@ -34,7 +34,9 @@
 // * Bus errors that the 24-bit bus cannot see: CPU space other than IACK   //
 //   (coprocessor cycles: no FPU fitted, the processor takes an F-line      //
 //   exception; breakpoint acknowledge) and, with HIGH_BERR, A31-A24 not    //
-//   zero (no high memory fitted).                                          //
+//   zero.  The X68030 does not decode A31-A24: its 16 MB repeat through    //
+//   the 4 GB space (MAME, XEiJ and pix68k agree, and software such as      //
+//   PCM8A reaches I/O at $FFExxxxx), so HIGH_BERR is 0 by default.         //
 //                                                                          //
 // * Cache inhibit (CIIN) for $C00000-$EFFFFF: graphics and text VRAM,      //
 //   I/O and SRAM.  Main RAM and the ROMs are cachable.                     //
@@ -48,7 +50,7 @@
 
 module x68030_cpu
 #(
-	parameter HIGH_BERR = 1    // 1: A31-A24 != 0 is a bus error, 0: ignored
+	parameter HIGH_BERR = 0    // 1: A31-A24 != 0 is a bus error, 0: ignored (X68030)
 )
 (
 	input             clk,         // sysclk (40 MHz)

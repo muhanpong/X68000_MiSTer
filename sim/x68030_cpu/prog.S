@@ -74,10 +74,18 @@ start:
         bra     fail4
 2:      cmp.l   #1,(%a4)
         bne     fail4
-        move.l  #3f,RESUME-BERRCNT(%a4)
-        tst.w   0x01000000              | A31-A24 set: no high memory
-        bra     fail4
-3:      cmp.l   #2,(%a4)
+        | A31-A24 are not decoded: the 16 MB repeat (no bus error)
+        move.l  #0x13572468,0x01003100  | RAM through mirrors
+        cmp.l   #0x13572468,0x00003100
+        bne     fail4
+        move.l  #0x2468ACE0,0x00003104
+        cmp.l   #0x2468ACE0,0xFF003104
+        bne     fail4
+        move.w  0xFFE8F000+COUNTER,%d1  | I/O through a mirror, not cached
+        move.w  0xFFE8F000+COUNTER,%d2
+        cmp.w   %d1,%d2
+        beq     fail4
+        cmp.l   #1,(%a4)
         bne     fail4
         move.l  #4f,RESUME-BERRCNT(%a4)
         fmove.l %fp0,%d0                | coprocessor cycle: no FPU, F-line

@@ -36,7 +36,7 @@ reg         dma_own = 1'b0, dma_as = 1'b1, dma_rwn = 1'b1, dma_uds = 1'b1, dma_l
 reg  [23:0] dma_addr = 24'd0;
 reg  [15:0] dma_dout = 16'd0;
 
-x68030_cpu #(.HIGH_BERR(1)) dut
+x68030_cpu dut
 (
 	.clk(clk), .sys_ce(sys_ce), .speed(speed[1:0]), .reset_n(reset_n), .reset_out_n(),
 	.as_n(as_n), .rw_n(rw_n), .uds_n(uds_n), .lds_n(lds_n), .fc(fc), .eab(eab),

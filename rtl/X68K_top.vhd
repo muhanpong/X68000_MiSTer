@@ -907,7 +907,7 @@ signal vr_DC            :std_logic;
 
 component x68030_cpu
 	generic(
-		HIGH_BERR : integer := 1
+		HIGH_BERR : integer := 0
 	);
 	port(
 		clk         : in  std_logic;
@@ -2920,7 +2920,7 @@ begin
 
 	G68030: if CPU030 /= 0 generate
 	MPU : x68030_cpu generic map(
-		HIGH_BERR => 1
+		HIGH_BERR => 0
 	) port map(
 		clk         => sysclk,
 		sys_ce      => sys_ce,
@@ -3141,7 +3141,7 @@ begin
 			tpal_rdat			when tpal_doe='1' else
 			gpal_rdat			when gpal_doe='1' else
 			x"00" & contc_rdat when contc_doe='1' else
-			x"00" & sysp_rdat	when sysp_doe='1' else
+			x"ff" & sysp_rdat	when sysp_doe='1' else
 			x"00" & midi_odat	when midi_doe='1' else
 			(others=>'0');
 
@@ -3219,12 +3219,12 @@ begin
 	b_rdn<=not b_rd;
 	b_wrn<=not b_wr;
 
-	-- X68030 system port: $E8E009 ROM/DRAM wait (kept, no effect on timing
+	-- X68030 system port: $E8E009 ROM/DRAM wait (write only; kept, no effect on timing
 	-- yet), $E8E00B MPU type and clock: $Dx = MC68030, x = clock code
 	-- ($C = 25 MHz as the X68030; the code follows the speed setting)
 	sysp_cs  <= '1' when CPU030 /= 0 and abus(23 downto 4)=x"e8e00" and abus(3 downto 2)="10" else '0';
 	sysp_doe <= b_rd when sysp_cs='1' else '0';
-	sysp_rdat <= sysp_wait when abus(1)='0' else
+	sysp_rdat <= x"ff" when abus(1)='0' else	-- write only
 	             x"df" when cpu030_speed="00" else	--10 MHz
 	             x"dd" when cpu030_speed="01" else	--20 MHz
 	             x"dc" when cpu030_speed="10" else	--25 MHz
