@@ -547,6 +547,18 @@ signal	SASI_DRQ	:std_logic;
 signal	SASI_DACK	:std_logic;
 signal	iowait_sasi	:std_logic;
 
+-- X68030: built-in SCSI (MB89352 SPC at $E96020-$E9603F) in place of SASI
+signal	SPC_CS		:std_logic;
+signal	SPC_RDAT	:std_logic_vector(7 downto 0);
+signal	SPC_DOE		:std_logic;
+signal	SPC_RD		:std_logic;
+signal	SPC_IRQ		:std_logic;
+signal	iowait_spc	:std_logic;
+signal	DMA_SCSI	:std_logic;
+signal	INT1m		:std_logic;		-- level 1 into INTcont (IOC, and the SPC on the X68030)
+signal	IVECT1m		:std_logic_vector(7 downto 0);
+signal	IACK1ioc	:std_logic;		-- the IOC's acknowledges
+
 signal	SASI_H2C	:std_logic_vector(7 downto 0);
 signal	SASI_C2H	:std_logic_vector(7 downto 0);
 signal	SASI_SEL	:std_logic;
@@ -937,6 +949,55 @@ component x68030_cpu
 		dbg_vbr     : out std_logic_vector(31 downto 0);
 		dbg_cacr    : out std_logic_vector(31 downto 0);
 		dbg_halted  : out std_logic
+	);
+end component;
+
+-- X68030: the built-in SCSI controller and level 1 with it
+component mb89352
+	generic(
+		TICK    : integer := 1024
+	);
+	port(
+		clk     : in  std_logic;
+		ce      : in  std_logic;
+		rstn    : in  std_logic;
+		cs      : in  std_logic;
+		addr    : in  std_logic_vector(3 downto 0);
+		rd      : in  std_logic;
+		wr      : in  std_logic;
+		wdat    : in  std_logic_vector(7 downto 0);
+		rdat    : out std_logic_vector(7 downto 0);
+		doe     : out std_logic;
+		iowait  : out std_logic;
+		irq     : out std_logic;
+		dreq    : out std_logic;
+		dout    : out std_logic_vector(7 downto 0);
+		din     : in  std_logic_vector(7 downto 0);
+		sel_o   : out std_logic;
+		atn_o   : out std_logic;
+		ack_o   : out std_logic;
+		rst_o   : out std_logic;
+		bsy     : in  std_logic;
+		req     : in  std_logic;
+		io      : in  std_logic;
+		cd      : in  std_logic;
+		msg     : in  std_logic
+	);
+end component;
+
+component x68030_int1
+	port(
+		clk      : in  std_logic;
+		ce       : in  std_logic;
+		rstn     : in  std_logic;
+		ioc_int  : in  std_logic;
+		ioc_vect : in  std_logic_vector(7 downto 0);
+		spc_irq  : in  std_logic;
+		int1     : out std_logic;
+		vect1    : out std_logic_vector(7 downto 0);
+		iack1    : in  std_logic;
+		ivack1   : in  std_logic_vector(7 downto 0);
+		ioc_iack : out std_logic
 	);
 end component;
 
@@ -1682,7 +1743,8 @@ generic(
 	fclkfreq		:integer	:=10000;
 	sclkfreq		:integer	:=10000;
 	fdwait	:integer	:=10;
-	LEAN			:integer	:=0
+	LEAN			:integer	:=0;
+	SCSI0			:integer	:=0
 );
 port(
 
@@ -1808,7 +1870,8 @@ generic(
 	sclkfreq		:integer	:=10000;
 	fdc_TCtout		:integer	:=100;
 	fdc_wtrack		:integer	:=7;
-	fdc_wsect	:integer	:=5
+	fdc_wsect	:integer	:=5;
+	SCSI0		:integer	:=0
 );
 port(
 --SASI
@@ -3049,8 +3112,8 @@ begin
 		iack2	=>open,
 		e_ln2	=>'1',
 		
-		int1	=>INT1,
-		vect1	=>IVECT1,
+		int1	=>INT1m,
+		vect1	=>IVECT1m,
 		iack1	=>IACK1,
 		e_ln1	=>'1',
 		ivack1	=>IOU_ivack,
@@ -3121,7 +3184,7 @@ begin
 		clk		=>sysclk,
 		ce      =>sys_ce,
 		is_ch3		=>'0',
-		scsi_mode	=>SASI_SCSI,
+		scsi_mode	=>DMA_SCSI,
 		ch3_sabevt	=>open,
 		cpu_idle	=>cpu_idle,
 		rstn	=>srstn
@@ -3145,6 +3208,7 @@ begin
 			x"00" & scc_odat	when scc_doe='1' else
 			x"00" & FDC_WD		when FDC_OE='1' else
 			x"00" & SASI_RDAT	when SASI_DOE='1' else
+			x"ff" & SPC_RDAT	when SPC_DOE='1' else
 			x"00" & IOU_rdat	when IOU_doe='1' else
 			x"000" & rtc_odat	when rtc_doe='1' else
 			x"00" & ppi_odat	when ppi_doe='1' else
@@ -3181,7 +3245,7 @@ begin
 	b_lds<=not b_ldsn;
 	--b_uds<=not b_udsn;
 	
-	iowait<=iowait_rcpy or iowait_sasi or iowait_opm;
+	iowait<=iowait_rcpy or iowait_sasi or iowait_opm or iowait_spc;
 	-- process(sysclk, sys_ce)begin
 	-- 	if(sysclk' event and sysclk='1' and sys_ce = '1') then
 	-- 		dwait<=pDip(3);
@@ -4404,7 +4468,7 @@ begin
 		datoe		=>IOU_doe,
 		int			=>INT1,
 		ivect		=>IVECT1,
-		iack		=>IACK1,
+		iack		=>IACK1ioc,
 		iackvect	=>IOU_ivack,
 		
 		fd_dcontsel	=>open,
@@ -4939,6 +5003,10 @@ begin
 		rstn		=>srstn
 	);
 
+	-- X68000: SASI at $E96000.  X68030: no SASI; the built-in SCSI's SPC at
+	-- $E96020-$E9603F drives the same bus to the same target (sasidev in
+	-- diskemu, every ID a SCSI disk), and interrupts at level 1, vector $6C.
+	GSASI: if CPU030 = 0 generate
 	SASI_CS<='1' when abus(23 downto 3)=(x"e9600" & '0') else '0';
 	
 	SASI	:sasiif port map(
@@ -4971,6 +5039,72 @@ begin
 		ce      =>sys_ce,
 		rstn	=>srstn
 	);
+
+	SPC_CS<='0';
+	SPC_RDAT<=(others=>'0');
+	SPC_DOE<='0';
+	SPC_IRQ<='0';
+	iowait_spc<='0';
+	DMA_SCSI<=SASI_SCSI;
+	INT1m<=INT1;
+	IVECT1m<=IVECT1;
+	IACK1ioc<=IACK1;
+	end generate;
+
+	GSPC: if CPU030 /= 0 generate
+	SASI_CS<='0';
+	SASI_RDAT<=(others=>'0');
+	SASI_DOE<='0';
+	SASI_INT<='0';
+	iowait_sasi<='0';
+	DMA_SCSI<='0';
+
+	SPC_CS<='1' when abus(23 downto 5)="1110100101100000001" else '0';	-- $E96020-$E9603F
+	SPC_RD<=b_rd and b_lds;		-- the SPC is on the low byte
+
+	SPC	:mb89352 generic map(
+		TICK    => 1024		-- sys_ce is 10 MHz: 102.4 us
+	) port map(
+		clk		=>sysclk,
+		ce		=>sys_ce,
+		rstn	=>srstn,
+		cs		=>SPC_CS,
+		addr	=>abus(4 downto 1),
+		rd		=>SPC_RD,
+		wr		=>b_wr(0),
+		wdat	=>dbus(7 downto 0),
+		rdat	=>SPC_RDAT,
+		doe		=>SPC_DOE,
+		iowait	=>iowait_spc,
+		irq		=>SPC_IRQ,
+		dreq	=>SASI_DRQ,		-- DMAC REQ1 (the IPL's burst mode)
+		dout	=>SASI_H2C,
+		din		=>SASI_C2H,
+		sel_o	=>SASI_SEL,
+		atn_o	=>open,
+		ack_o	=>SASI_ACK,
+		rst_o	=>SASI_RST,
+		bsy		=>SASI_BSYf,
+		req		=>SASI_REQf,
+		io		=>SASI_IOf,
+		cd		=>SASI_CDf,
+		msg		=>SASI_MSGf
+	);
+
+	INT1SPC	:x68030_int1 port map(
+		clk		=>sysclk,
+		ce		=>sys_ce,
+		rstn	=>srstn,
+		ioc_int	=>INT1,
+		ioc_vect=>IVECT1,
+		spc_irq	=>SPC_IRQ,
+		int1	=>INT1m,
+		vect1	=>IVECT1m,
+		iack1	=>IACK1,
+		ivack1	=>IOU_ivack,
+		ioc_iack=>IACK1ioc
+	);
+	end generate;
 	-- SELf	:digifilter generic map(2,'0') port map(SASI_SEL,SASI_SELf,emuclk,emu_ce,srstn);
 	-- BSYf	:digifilter generic map(2,'0') port map(SASI_BSY,SASI_BSYf,sysclk,sys_ce,srstn);
 	-- REQf	:digifilter generic map(2,'0') port map(SASI_REQ,SASI_REQf,sysclk,sys_ce,srstn);
@@ -4989,7 +5123,7 @@ begin
 	SASI_MSGf <= SASI_MSG;
 	SASI_RSTf <= SASI_RST;
 	
-	DISKE_D88	:diskemu generic map(FCFREQ,SCFREQ,10,CPU030) port map(	-- LEAN in the X68030 build
+	DISKE_D88	:diskemu generic map(FCFREQ,SCFREQ,10,CPU030,CPU030) port map(	-- LEAN and SCSI0 in the X68030 build
 
 	--SASI
 		sasi_din	=>SASI_H2C,
@@ -5131,7 +5265,7 @@ begin
 
 	xdf_fdc_fmterr<=	'1' when xdf_fdc_mfm='0' else '0';
 
-	DISKE_XDF	:diskemu_misterFDC generic map(SCFREQ*4,100,7,5) port map(
+	DISKE_XDF	:diskemu_misterFDC generic map(SCFREQ*4,100,7,5,CPU030) port map(	-- SCSI0 in the X68030 build
 
 	--SASI
 		sasi_din	=>SASI_H2C,

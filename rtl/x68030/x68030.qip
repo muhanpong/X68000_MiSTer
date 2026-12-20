@@ -12,3 +12,6 @@ set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) .
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_muldiv.v]
 set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../AP68030/ap030_regfile.v]
 set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) x68030_cpu.v]
+# the internal SCSI (MB89352) and its share of interrupt level 1
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) mb89352.v]
+set_global_assignment -name VERILOG_FILE [file join $::quartus(qip_path) x68030_int1.v]

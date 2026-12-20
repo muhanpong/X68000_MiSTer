@@ -10,7 +10,11 @@ generic(
 	-- 1 (X68030 build): the SASI/SxSI LBA outputs from cur_slbaN and a valid
 	-- bit, and the capacity patch with one decrement (the MillieX68000 Pocket
 	-- port's report 2.3 "slba" and "cap"); the same outputs, less logic
-	LEAN			:integer	:=0
+	LEAN			:integer	:=0;
+	-- 1 (X68030 build): ID 0 is a SCSI disk with 512-byte blocks, like IDs
+	-- 2-5, for the X68030's built-in SCSI; 0: a SASI disk (256-byte blocks,
+	-- two to an SD block)
+	SCSI0			:integer	:=0
 );
 port(
 
@@ -493,6 +497,8 @@ signal	sasi_bufodat	:std_logic_vector(7 downto 0);
 signal	lba_sasi, lba_sasi_q		:std_logic_vector(31 downto 0);
 signal	slba_v	:std_logic;	-- LEAN: cur_slba loaded since reset
 signal	cur_slba		:std_logic_vector(31 downto 0);
+signal	s0_blk		:std_logic_vector(31 downto 0);	-- ID 0: SD block of sasi_lba
+signal	s0_baddr	:std_logic_vector(8 downto 0);	-- ID 0: byte in the SD block
 
 --SRAM
 signal	lba_sram		:std_logic_vector(31 downto 0);
@@ -2520,7 +2526,7 @@ begin
 	s0_bufbusy	<=sasi_bufbusy   when disk_mode='0' else sxs0_bufbusy;
 
 	stgt_idsel	<= "00" & sasien5 & sasien4 & sasien3 & sasien2 & '0' & s0_idsel(0);
-	stgt_mode_scsi	<= '0' when stgt_id="000" else '1';
+	stgt_mode_scsi	<= '0' when stgt_id="000" and SCSI0=0 else '1';
 	stgt_cap	<= s0_cap    when stgt_id="000" else
 				   sasi2_cap when stgt_id="010" else
 				   sasi3_cap when stgt_id="011" else
@@ -2641,9 +2647,13 @@ begin
 	sasi4sectwr<=	mist_buffwr when emustate=es_sasi4 else '0';
 	sasi5sectwr<=	mist_buffwr when emustate=es_sasi5 else '0';
 
+	-- SASI (SCSI0 = 0): two 256-byte blocks to an SD block; SCSI: one
+	s0_blk	<=sasi_lba when SCSI0/=0 else '0' & sasi_lba(31 downto 1);
+	s0_baddr	<=sasi_sectaddr when SCSI0/=0 else sasi_lba(0) & sasi_sectaddr(7 downto 0);
+
 	sasibuf	:sectram port map(
 		address_a		=>mist_buffaddr,
-		address_b		=>sasi_lba(0) & sasi_sectaddr(7 downto 0),
+		address_b		=>s0_baddr,
 		clock				=>sclk,
 		data_a			=>mist_buffdout,
 		data_b			=>sasi_sectwrdat,
@@ -2790,13 +2800,13 @@ begin
 					case sasibufstate is
 					when ss_idle =>
 						if(sasi_rdreq2='1')then
-							if(sasi_lba(31 downto 1)/=cur_slba(30 downto 0))then
+							if(s0_blk(30 downto 0)/=cur_slba(30 downto 0))then
 								if(wrote='1')then
 									mist_wr(bit_sasi)<='1';
 									sasibufstate<=ss_rwrite;
 								else
-									cur_slba<='0' & sasi_lba(31 downto 1);
-									lba_sasi_q<='0' & sasi_lba(31 downto 1);
+									cur_slba<=s0_blk;
+									lba_sasi_q<=s0_blk;
 									slba_v<='1';
 									mist_rd(bit_sasi)<='1';
 									sasibufstate<=ss_read;
@@ -2805,7 +2815,7 @@ begin
 								sasidone<='1';
 							end if;
 						elsif(sasi_wrreq2='1')then
-							if(sasi_lba(31 downto 1)=cur_slba(30 downto 0))then
+							if(s0_blk(30 downto 0)=cur_slba(30 downto 0))then
 								sasibufwr<='1';
 								sasidone<='1';
 							else
@@ -2813,8 +2823,8 @@ begin
 									mist_wr(bit_sasi)<='1';
 									sasibufstate<=ss_write;
 								else
-									cur_slba<='0' & sasi_lba(31 downto 1);
-									lba_sasi_q<='0' & sasi_lba(31 downto 1);
+									cur_slba<=s0_blk;
+									lba_sasi_q<=s0_blk;
 									slba_v<='1';
 									mist_rd(bit_sasi)<='1';
 									sasibufstate<=ss_wread;
@@ -2836,8 +2846,8 @@ begin
 					when ss_rwrite2 =>
 						if(mist_ack(bit_sasi)='0')then
 							wrote:='0';
-							cur_slba<='0' & sasi_lba(31 downto 1);
-							lba_sasi_q<='0' & sasi_lba(31 downto 1);
+							cur_slba<=s0_blk;
+							lba_sasi_q<=s0_blk;
 							slba_v<='1';
 							mist_rd(bit_sasi)<='1';
 							sasibufstate<=ss_read;
@@ -2859,8 +2869,8 @@ begin
 						end if;
 					when ss_write2 =>
 						if(mist_ack(bit_sasi)='0')then
-							cur_slba<='0' & sasi_lba(31 downto 1);
-							lba_sasi_q<='0' & sasi_lba(31 downto 1);
+							cur_slba<=s0_blk;
+							lba_sasi_q<=s0_blk;
 							slba_v<='1';
 							mist_rd(bit_sasi)<='1';
 							wrote:='0';

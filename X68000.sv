@@ -84,19 +84,29 @@ parameter CONF_STR = {
 	"P1-;",
 	"P1-,Use same type in disks;",
 	"P1oFG,FDD wait (XDF/DIM),disable,seek,data,seek+data;",
+`ifdef X68030
+	"SC2,HDS,SCSI Hard Disk ID0;",
+	"SC4,HDS,SCSI Hard Disk ID2;",
+	"SC5,HDS,SCSI Hard Disk ID3;",
+	"SC6,HDS,SCSI Hard Disk ID4;",
+	"SC7,HDS,SCSI Hard Disk ID5;",
+`else
 	"SC2,HDF,SASI Hard Disk;",
 	"SC4,HDS,SXSI Hard Disk 1;",
 	"SC5,HDS,SXSI Hard Disk 2;",
 	"SC6,HDS,SXSI Hard Disk 3;",
 	"SC7,HDS,SXSI Hard Disk 4;",
+`endif
 	"-;",
 	"P3,SRAM;",
 	"P3SC3,RAM,SRAM;",
 	"P3RD,Load SRAM from SD Card;",
 	"P3RE,Save SRAM to SD Card;",
+`ifndef X68030
 	"P3-;",
 	"P3R[75],Inject SXSI driver (+reset);",
 	"P3O[76],Load SXSI driver on boot,No,Yes;",
+`endif
 	"P3O[74:71],Visible Memory,Auto,1MB,2MB,3MB,4MB,5MB,6MB,7MB,8MB,9MB,10MB,11MB,12MB;",
 	"-;",
 	"P4,Audio & Video;",
@@ -899,7 +909,7 @@ X68K_top #(.CPU030(CPU030)) X68K_top
 	.opm_sel(status[58]),
 	.pMidi_en(status[67]),
 	.mix_fix(1'b1),
-	.sxsi_inject(status[75] | sxsi_boot_pulse),
+	.sxsi_inject(CPU030 ? 1'b0 : (status[75] | sxsi_boot_pulse)),	// X68030: the ROM has the SCSI driver
 	.vis_mem(vis_mem)
 );
 

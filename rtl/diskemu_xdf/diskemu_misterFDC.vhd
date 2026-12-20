@@ -8,7 +8,10 @@ generic(
 	sclkfreq		:integer	:=10000;
 	fdc_TCtout		:integer	:=2000;
 	fdc_wtrack		:integer	:=7;
-	fdc_wsect	:integer	:=5
+	fdc_wsect	:integer	:=5;
+	-- 1 (X68030 build): ID 0 is a SCSI disk with 512-byte blocks (and up to
+	-- 2^31 of them); 0: a SASI disk, two 256-byte blocks to an SD block
+	SCSI0		:integer	:=0
 );
 port(
 
@@ -253,6 +256,9 @@ signal	lsasi_syncreq	:std_logic;
 signal	sasi_bufodat	:std_logic_vector(7 downto 0);
 signal	lba_sasi		:std_logic_vector(31 downto 0);
 signal	cur_slba		:std_logic_vector(31 downto 0);
+constant S0BW	:integer	:=20+11*SCSI0;	-- bits of the ID 0 SD block number
+signal	s0_blk		:std_logic_vector(S0BW-1 downto 0);
+signal	s0_baddr	:std_logic_vector(8 downto 0);
 
 --SRAM
 signal	lba_sram		:std_logic_vector(31 downto 0);
@@ -930,13 +936,23 @@ begin
 	
 	sasisectwr<=	mist_buffwr when emustate=es_sasi else '0';
 	
+	-- SASI (SCSI0 = 0): two 256-byte blocks to an SD block; SCSI: one
+	GS0S: if SCSI0=0 generate
+		s0_blk	<=sasi_lba(20 downto 1);
+		s0_baddr	<=sasi_lba(0) & sasi_sectaddr(7 downto 0);
+	end generate;
+	GS0C: if SCSI0/=0 generate
+		s0_blk	<=sasi_lba(S0BW-1 downto 0);
+		s0_baddr	<=sasi_sectaddr;
+	end generate;
+
 	sasibuf	:dpssram generic map(9,8)port map(
 		addr1	=>mist_buffaddr,
 		wdat1	=>mist_buffdout,
 		wr1	=>sasisectwr,
 		rdat1	=>sasi_bufodat,
 
-		addr2	=>sasi_lba(0) & sasi_sectaddr(7 downto 0),
+		addr2	=>s0_baddr,
 		wdat2	=>sasi_sectwrdat,
 		wr2	=>sasibufwr,
 		rdat2	=>sasi_sectrddat,
@@ -973,13 +989,13 @@ begin
 				case sasibufstate is
 				when ss_idle =>
 					if(sasi_rdreq2='1')then
-						if(sasi_lba(20 downto 1)/=cur_slba(19 downto 0))then
+						if(s0_blk/=cur_slba(S0BW-1 downto 0))then
 							if(wrote='1')then
 								mist_wr(bit_sasi)<='1';
 								sasibufstate<=ss_rwrite;
 							else
-								cur_slba<=(others=>'0'); cur_slba(19 downto 0)<=sasi_lba(20 downto 1);
-								lba_sasi<=(others=>'0'); lba_sasi(19 downto 0)<=sasi_lba(20 downto 1);
+								cur_slba<=(others=>'0'); cur_slba(S0BW-1 downto 0)<=s0_blk;
+								lba_sasi<=(others=>'0'); lba_sasi(S0BW-1 downto 0)<=s0_blk;
 								mist_rd(bit_sasi)<='1';
 								sasibufstate<=ss_read;
 							end if;
@@ -987,7 +1003,7 @@ begin
 							sasidone<='1';
 						end if;
 					elsif(sasi_wrreq2='1')then
-						if(sasi_lba(20 downto 1)=cur_slba(19 downto 0))then
+						if(s0_blk=cur_slba(S0BW-1 downto 0))then
 							sasibufwr<='1';
 							sasidone<='1';
 						else
@@ -995,8 +1011,8 @@ begin
 								mist_wr(bit_sasi)<='1';
 								sasibufstate<=ss_write;
 							else
-								cur_slba<=(others=>'0'); cur_slba(19 downto 0)<=sasi_lba(20 downto 1);
-								lba_sasi<=(others=>'0'); lba_sasi(19 downto 0)<=sasi_lba(20 downto 1);
+								cur_slba<=(others=>'0'); cur_slba(S0BW-1 downto 0)<=s0_blk;
+								lba_sasi<=(others=>'0'); lba_sasi(S0BW-1 downto 0)<=s0_blk;
 								mist_rd(bit_sasi)<='1';
 								sasibufstate<=ss_wread;
 							end if;
@@ -1017,8 +1033,8 @@ begin
 				when ss_rwrite2 =>
 					if(mist_ack(bit_sasi)='0')then
 						wrote:='0';
-						cur_slba<=(others=>'0'); cur_slba(19 downto 0)<=sasi_lba(20 downto 1);
-						lba_sasi<=(others=>'0'); lba_sasi(19 downto 0)<=sasi_lba(20 downto 1);
+						cur_slba<=(others=>'0'); cur_slba(S0BW-1 downto 0)<=s0_blk;
+						lba_sasi<=(others=>'0'); lba_sasi(S0BW-1 downto 0)<=s0_blk;
 						mist_rd(bit_sasi)<='1';
 						sasibufstate<=ss_read;
 					end if;
@@ -1039,8 +1055,8 @@ begin
 					end if;
 				when ss_write2 =>
 					if(mist_ack(bit_sasi)='0')then
-						cur_slba<=(others=>'0'); cur_slba(19 downto 0)<=sasi_lba(20 downto 1);
-						lba_sasi<=(others=>'0'); lba_sasi(19 downto 0)<=sasi_lba(20 downto 1);
+						cur_slba<=(others=>'0'); cur_slba(S0BW-1 downto 0)<=s0_blk;
+						lba_sasi<=(others=>'0'); lba_sasi(S0BW-1 downto 0)<=s0_blk;
 						mist_rd(bit_sasi)<='1';
 						wrote:='0';
 						sasibufstate<=ss_wread;
