@@ -50,7 +50,9 @@
 
 module x68030_cpu
 #(
-	parameter HIGH_BERR = 0    // 1: A31-A24 != 0 is a bus error, 0: ignored (X68030)
+	parameter HIGH_BERR = 0,   // 1: A31-A24 != 0 is a bus error, 0: ignored (X68030)
+	parameter COPRO = 0        // 1: the AP68030's coprocessor interface (no coprocessor
+	                           // is on this bus: every CpID 1-7 access is a bus error)
 )
 (
 	input             clk,         // sysclk (40 MHz)
@@ -122,7 +124,7 @@ always @(posedge clk) begin
 	snp_a    <= dma_addr;
 end
 
-ap030_top #(.USE_CE(1), .EC030(1)) cpu
+ap030_top #(.USE_CE(1), .EC030(1), .COPRO(COPRO)) cpu
 (
 	.clk(clk), .ce(cpu_ce),
 	.a(cpu_a), .fc(cpu_fc), .siz(cpu_siz), .rw(cpu_rw), .rmc_n(),

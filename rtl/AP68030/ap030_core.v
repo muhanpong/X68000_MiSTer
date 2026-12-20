@@ -20,7 +20,8 @@
 
 module ap030_core
 #(
-	parameter PCREL_PROGRAM_SPACE = 1   // see ap030_top
+	parameter PCREL_PROGRAM_SPACE = 1,  // see ap030_top
+	parameter COPRO = 1                 // see ap030_top
 )
 (
 	input             clk,

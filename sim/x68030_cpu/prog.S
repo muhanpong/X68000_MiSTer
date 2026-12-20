@@ -15,6 +15,35 @@
         .equ    RESUME,   0x300C
         .equ    SAVESP,   0x3010
         .equ    MMUREGS,  0x3020
+        .equ    CPXCNT,   0x3030
+        .equ    CPXSR,    0x3034
+        .equ    CPXFV,    0x3036
+        .equ    CPXPC,    0x3038
+        .equ    CPXBUF,   0x3100
+        .equ    USTACK,   0x6000
+
+| section 8: the instruction at \c takes the exception with format/vector
+| word \fv, stacking its own PC; \u = 1: from user mode
+        .macro  CPX c, fv, u
+        move.l  #9f,RESUME
+        clr.l   CPXPC
+        .if     \u
+        andi.w  #0xDFFF,%sr
+        .endif
+        bra     \c
+9:      addq.l  #1,%d6
+        cmp.w   #\fv,CPXFV
+        bne     fail8
+        cmp.l   #\c,CPXPC
+        bne     fail8
+        move.w  CPXSR,%d0
+        and.w   #0x2000,%d0
+        .if     \u
+        bne     fail8
+        .else
+        beq     fail8
+        .endif
+        .endm
 
         .equ    DMABUF,   0x80000
         .equ    DMAFLAG,  0x80100
@@ -168,8 +197,43 @@ start:
         cmp.l   #0x80C0AA00,16(%a0)     | the value is kept
         bne     fail7
 
-        | ---- pass ------------------------------------------------------
+        | ---- 8: coprocessor instructions without a coprocessor --------
+        | every one takes the F-line exception (format 0, its own PC);
+        | cpSAVE and cpRESTORE are privileged first. The same with the
+        | coprocessor interface (the CIR access is a bus error) and without
+        | it (COPRO 0: at dispatch)
         move.w  #8,CHK(%a5)
+        lea     8*4,%a0
+        move.l  #cpx_h,(%a0)            | 8: privilege violation
+        lea     11*4,%a0
+        move.l  #cpx_h,(%a0)            | 11: F-line
+        move.l  #USTACK,%a0
+        move.l  %a0,%usp
+        lea     CPXBUF,%a1
+        move.l  %sp,SAVESP
+        moveq   #0,%d6
+        clr.l   CPXCNT
+        CPX     cx1, 0x002C, 0
+        CPX     cx2, 0x002C, 0
+        CPX     cx3, 0x002C, 0
+        CPX     cx4, 0x002C, 0
+        CPX     cx5, 0x002C, 0
+        CPX     cx6, 0x002C, 0
+        CPX     cx7, 0x002C, 0
+        CPX     cx8, 0x002C, 0
+        CPX     cx9, 0x002C, 0
+        CPX     cx10, 0x002C, 0
+        CPX     cx1, 0x002C, 1
+        CPX     cx6, 0x0020, 1
+        CPX     cx7, 0x0020, 1
+        CPX     cx9, 0x002C, 1
+        cmp.l   #14,%d6
+        bne     fail8
+        cmp.l   #14,CPXCNT
+        bne     fail8
+
+        | ---- pass ------------------------------------------------------
+        move.w  #9,CHK(%a5)
         move.l  #1,RESULT(%a5)
 14:     bra     14b
 
@@ -210,6 +274,37 @@ fline_h:
         move.l  RESUME,%a0
         jmp     (%a0)
 
+cpx_h:
+        move.w  (%sp),CPXSR
+        move.l  2(%sp),CPXPC
+        move.w  6(%sp),CPXFV
+        move.l  SAVESP,%sp
+        addq.l  #1,CPXCNT
+        move.l  RESUME,%a0
+        jmp     (%a0)
+
+| section 8's instructions (each one's exception returns through RESUME)
+cx1:    fmove.l %fp0,%d0                | cpGEN
+        bra     fail8
+cx2:    fbeq    cx2                     | cpBcc
+        bra     fail8
+cx3:    fseq    %d0                     | cpScc
+        bra     fail8
+cx4:    fdbeq   %d0,cx4                 | cpDBcc
+        bra     fail8
+cx5:    ftrapeq                         | cpTRAPcc
+        bra     fail8
+cx6:    fsave   (%a1)                   | cpSAVE (privileged)
+        bra     fail8
+cx7:    frestore (%a1)                  | cpRESTORE (privileged)
+        bra     fail8
+cx8:    .word   0xF400,0x0000           | cpGEN, CpID 2
+        bra     fail8
+cx9:    .word   0xF300                  | cpSAVE to D0: not a valid EA
+        bra     fail8
+cx10:   .word   0xF3C0                  | CpID 1, type 7: no such instruction
+        bra     fail8
+
 irq6_h:
         addq.l  #1,IRQCNT
         rte
@@ -234,3 +329,7 @@ fail6:  move.l  #6,RESULT(%a5)
         bra     fail6
 fail7:  move.l  #7,RESULT(%a5)
         bra     fail7
+fail8:  move.l  #0x80,%d0
+        or.l    %d6,%d0
+        move.l  %d0,RESULT(%a5)
+        bra     fail8

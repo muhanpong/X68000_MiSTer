@@ -469,6 +469,17 @@ always @* begin
 			// MMU instructions (CpID 0): privileged, the second word decides
 			dc_first = S_PMMU0; dc_ext = 1'b1;
 			dc_priv = 1'b1;
+		end else if (!COPRO) begin
+			// no coprocessor interface (X68030 without a 68882): every
+			// coprocessor instruction takes the F-line exception at dispatch,
+			// as the MC68030 does when no coprocessor answers the first CIR
+			// access (UM 10.5.2.8). cpSAVE and cpRESTORE are privileged: in
+			// user mode the privilege violation comes first (UM 10.2.3.3).
+			dc_illegal = 1'b1;
+			if (dw[8:7] == 2'b10) begin
+				dc_priv = 1'b1;
+				dc_illegal = sr_s || !(dw[6] ? (ea_ctrl || ea_pi) : (ea_ctrlalt || ea_pd));
+			end
 		end else begin
 			case (dw[8:6])
 				3'b000: begin dc_first = S_CP0; dc_ext = 1'b1; end       // cpGEN

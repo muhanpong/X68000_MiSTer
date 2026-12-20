@@ -29,7 +29,12 @@ module ap030_top
 	// USE_CE = 0: ce is not used (every edge, as before).
 	parameter USE_CE = 0,
 	// EC030 = 1: MC68EC030, no address translation (ap030_mmu_ec)
-	parameter EC030 = 0
+	parameter EC030 = 0,
+	// COPRO = 0: no coprocessor interface. Every coprocessor instruction
+	// (F-line, CpID 1-7) takes the F-line exception at dispatch, as with no
+	// coprocessor on the bus (UM 10.5.2.8), without the CPU space cycle;
+	// cpSAVE/cpRESTORE in user mode take the privilege violation first
+	parameter COPRO = 1
 )
 (
 	input             clk,
@@ -203,7 +208,7 @@ assign dbg_cache_clear = cacr_ci | cacr_cd | cacr_cei | cacr_ced;
 wire  [7:2] caar_idx;
 wire        halted;
 
-ap030_core #(.PCREL_PROGRAM_SPACE(PCREL_PROGRAM_SPACE)) core (
+ap030_core #(.PCREL_PROGRAM_SPACE(PCREL_PROGRAM_SPACE), .COPRO(COPRO)) core (
 	.clk(clk), .ce(ce_r), .ce_f(ce_f), .rst(rst),
 	.d_stb(d_stb), .d_addr(d_addr), .d_size(d_size), .d_rw(d_rw), .d_rmc(d_rmc), .d_rmc_last(d_rmc_last),
 	.d_rmc_release(d_rmc_release), .d_iack(d_iack), .d_nocache(d_nocache), .d_fc(d_fc), .d_wdata(d_wdata),
