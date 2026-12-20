@@ -7,7 +7,12 @@ use ieee.std_logic_1164.all;
 use ieee.std_logic_unsigned.all;
 
 entity gvram_ctrl is
-generic(awidth : integer := 24);
+generic(
+	awidth : integer := 24;
+	-- 1: a copy of the fill address registers for each of the eight GVRAM planes,
+	-- so that no one register drives the port-B address of every block RAM
+	BSPLIT : integer := 0
+);
 port(
 	g00_addr : in std_logic_vector(awidth-1 downto 0); g00_rd : in std_logic; g00_rdat : out std_logic_vector(15 downto 0); g00_ack : out std_logic;
 	g01_addr : in std_logic_vector(awidth-1 downto 0); g01_rd : in std_logic; g01_rdat : out std_logic_vector(15 downto 0); g01_ack : out std_logic;
@@ -39,12 +44,14 @@ end gvram_ctrl;
 
 architecture rtl of gvram_ctrl is
 	component gvram_bram
+	generic(BSPLIT : integer := 0);
 	port(
 		c0_address_a : in std_logic_vector(15 downto 0); c0_data_a : in std_logic_vector(15 downto 0); c0_wren_a : in std_logic; c0_nibbleena_a : in std_logic_vector(3 downto 0); c0_q_a : out std_logic_vector(15 downto 0);
 		c0_address_b : in std_logic_vector(15 downto 0); c0_q_b : out std_logic_vector(15 downto 0);
 		c1_address_a : in std_logic_vector(15 downto 0); c1_data_a : in std_logic_vector(15 downto 0); c1_wren_a : in std_logic; c1_nibbleena_a : in std_logic_vector(3 downto 0); c1_q_a : out std_logic_vector(15 downto 0);
 		c1_address_b : in std_logic_vector(15 downto 0); c1_q_b : out std_logic_vector(15 downto 0);
-		clock_a : in std_logic; clock_b : in std_logic
+		clock_a : in std_logic; clock_b : in std_logic;
+		p_address_b : in std_logic_vector(127 downto 0) := (others=>'0')
 	); end component;
 	component vrcack
 	generic(awidth : integer := 22; cwidth : integer := 8);
@@ -77,6 +84,15 @@ architecture rtl of gvram_ctrl is
 	signal fill_row : std_logic_vector(7 downto 0);
 	signal fill_cnt,cache_wraddr_d : std_logic_vector(8 downto 0);
 	signal fill_bank_d,cache_wren_d : std_logic;
+	-- BSPLIT: per-plane copies of fill_cnt and fill_row, loaded and counted as they are
+	type fcnt_t is array(0 to 7) of std_logic_vector(8 downto 0);
+	type frow_t is array(0 to 7) of std_logic_vector(7 downto 0);
+	signal fill_cnt_p : fcnt_t;
+	signal fill_row_p : frow_t;
+	attribute dont_merge : boolean;
+	attribute dont_merge of fill_cnt_p : signal is true;
+	attribute dont_merge of fill_row_p : signal is true;
+	signal p_addr_b : std_logic_vector(127 downto 0);
 	signal cache_wrdat : std_logic_vector(15 downto 0);
 	signal fill_req : std_logic;
 	signal miss_g00,miss_g01,miss_g02,miss_g03,miss_g10,miss_g11,miss_g12,miss_g13 : std_logic;
@@ -95,7 +111,10 @@ architecture rtl of gvram_ctrl is
 	signal cpu_inv_row_s,cpu_inv_row_r : std_logic_vector(8 downto 0);
 	signal cpu_req_prev,cpu_req : std_logic;
 begin
-	GVRAM:gvram_bram port map(c0_addr_a,c0_data_a,c0_wren_a,c0_nibbleena_a,c0_q_a,c0_addr_b,c0_q_b,c1_addr_a,c1_data_a,c1_wren_a,c1_nibbleena_a,c1_q_a,c1_addr_b,c1_q_b,sclk,rclk);
+	GVRAM:gvram_bram generic map(BSPLIT) port map(c0_addr_a,c0_data_a,c0_wren_a,c0_nibbleena_a,c0_q_a,c0_addr_b,c0_q_b,c1_addr_a,c1_data_a,c1_wren_a,c1_nibbleena_a,c1_q_a,c1_addr_b,c1_q_b,sclk,rclk,p_addr_b);
+	gpa: for i in 0 to 7 generate
+		p_addr_b(i*16+15 downto i*16)<=fill_row_p(i)&fill_cnt_p(i)(8 downto 1);
+	end generate;
 	c0_addr_b<=fill_row&fill_cnt(8 downto 1);
 	c1_addr_b<=fill_row&fill_cnt(8 downto 1);
 	cache_wrdat<=c0_q_b when fill_bank_d='0' else c1_q_b;
@@ -208,7 +227,7 @@ begin
 
 	process(rclk,rstn) begin
 		if rstn='0' then
-			fill_state<=FS_IDLE; fill_cnt<=(others=>'0'); cache_wraddr_d<=(others=>'0'); cache_wren_d<='0'; fill_bank_d<='0'; fill_tag<=(others=>'0');
+			fill_state<=FS_IDLE; fill_cnt<=(others=>'0'); fill_cnt_p<=(others=>(others=>'0')); cache_wraddr_d<=(others=>'0'); cache_wren_d<='0'; fill_bank_d<='0'; fill_tag<=(others=>'0');
 			req_v00<='0'; req_v01<='0'; req_v02<='0'; req_v03<='0'; req_v10<='0'; req_v11<='0'; req_v12<='0'; req_v13<='0';
 			req_tag00<=(others=>'0'); req_tag01<=(others=>'0'); req_tag02<=(others=>'0'); req_tag03<=(others=>'0');
 			req_tag10<=(others=>'0'); req_tag11<=(others=>'0'); req_tag12<=(others=>'0'); req_tag13<=(others=>'0');
@@ -230,6 +249,7 @@ begin
 				fill_tag<=pick_tag; fill_state<=FS_START;
 			when FS_START=>
 				fill_row<=fill_tag(7 downto 0); fill_cnt<=(others=>'0'); fill_state<=FS_FILL;
+				fill_row_p<=(others=>fill_tag(7 downto 0)); fill_cnt_p<=(others=>(others=>'0'));
 				if req_v00='1' and req_tag00=fill_tag then g00addrh<=fill_tag; bfill_g00<='1'; else bfill_g00<='0'; end if;
 				if req_v01='1' and req_tag01=fill_tag then g01addrh<=fill_tag; bfill_g01<='1'; else bfill_g01<='0'; end if;
 				if req_v02='1' and req_tag02=fill_tag then g02addrh<=fill_tag; bfill_g02<='1'; else bfill_g02<='0'; end if;
@@ -238,7 +258,8 @@ begin
 				if req_v11='1' and req_tag11=fill_tag then g11addrh<=fill_tag; bfill_g11<='1'; else bfill_g11<='0'; end if;
 				if req_v12='1' and req_tag12=fill_tag then g12addrh<=fill_tag; bfill_g12<='1'; else bfill_g12<='0'; end if;
 				if req_v13='1' and req_tag13=fill_tag then g13addrh<=fill_tag; bfill_g13<='1'; else bfill_g13<='0'; end if;
-			when FS_FILL=>if fill_cnt="111111111" then fill_state<=FS_LAST; else fill_cnt<=fill_cnt+1; end if;
+			when FS_FILL=>if fill_cnt="111111111" then fill_state<=FS_LAST; else fill_cnt<=fill_cnt+1;
+				for i in 0 to 7 loop fill_cnt_p(i)<=fill_cnt_p(i)+1; end loop; end if;
 			when FS_LAST=>fill_state<=FS_DONE; when FS_DONE=>fill_state<=FS_IDLE; end case;
 			if (cpu_inv_tog_r2 xor cpu_inv_tog_r3)='1' then
 				if g00addrh(8 downto 0)=cpu_inv_row_r then g00addrh<=(others=>'1'); end if; if g01addrh(8 downto 0)=cpu_inv_row_r then g01addrh<=(others=>'1'); end if;

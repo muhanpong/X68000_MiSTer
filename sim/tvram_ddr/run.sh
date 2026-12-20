@@ -1,8 +1,8 @@
 #!/bin/sh
 # rtl/memory/tvram_ddr.sv with DOUT_REG 0 (X68000 build) and 1 (X68030 build:
-# DDR read data through one register) against a reference memory and a DDR
-# model with random waitrequest, latency and beat gaps. Both runs must pass
-# and see the same data (same hash). Needs Verilator.
+# DDR read data through a falling- and a rising-edge register) against a
+# reference memory and a DDR model with random waitrequest, latency and beat
+# gaps. Both runs must pass and see the same data (same hash). Needs Verilator.
 # usage: run.sh [ops] [seed]
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 W=${SIMDIR:-/tmp/x68030_sim_tvram_ddr}

@@ -1163,7 +1163,8 @@ end component;
 
 component gvram_ctrl
 generic(
-	awidth	: integer := 24
+	awidth	: integer := 24;
+	BSPLIT	: integer := 0
 );
 port(
 	g00_addr : in  std_logic_vector(awidth-1 downto 0);
@@ -3461,7 +3462,7 @@ begin
 		DDRAM_BUSY        => DDRAM_BUSY
 	);
 
-	GVRAM_CTRL_I : gvram_ctrl generic map(RAMAWIDTH-1) port map(
+	GVRAM_CTRL_I : gvram_ctrl generic map(RAMAWIDTH-1, CPU030) port map(	-- X68030: per-plane fill address copies
 		g00_addr  => g00_addr,
 		g00_rd    => g00_rd and (not g00_addr(17)),
 		g00_rdat  => bram_g00_rdat,

@@ -1,9 +1,9 @@
 module tvram_ddr #(
-	// 1: DDRAM_DOUT and DDRAM_DOUT_READY pass through one register before use
-	// (X68030 build). The HPS read data then reaches the MLAB write ports from
-	// a fabric register, not straight from the f2sdram port, whose hold
-	// margin into the MLABs is a few ps. Everything that depends on read data
-	// sees it one clock later.
+	// 1: DDRAM_DOUT and DDRAM_DOUT_READY pass through registers before use
+	// (X68030 build): a falling-edge one, then a rising-edge one. The HPS read
+	// data then reaches the MLAB write ports from a fabric register, not
+	// straight from the f2sdram port, whose hold margin into the MLABs is a
+	// few ps. Everything that depends on read data sees it one clock later.
 	parameter DOUT_REG = 0
 ) (
 	input  logic        rclk,
@@ -86,11 +86,21 @@ module tvram_ddr #(
 	wire t0_miss = t0_rd && (!t0_valid || t0_tag != t0_addr[21:6]);
 	wire t1_miss = t1_rd && (!t1_valid || t1_tag != t1_addr[21:6]);
 
+	// DOUT_REG: the HPS port's read data and valid flag are taken on the falling
+	// edge, then on the rising edge, one rclk later as with a single register.
+	// The falling-edge capture leaves the HPS-to-fabric hold check half a clock
+	// of margin, where a rising-edge capture had picoseconds on some placements.
+	logic [63:0] dout_n = 64'd0;
+	logic        dout_ready_n = 1'b0;
 	logic [63:0] dout_q = 64'd0;
 	logic        dout_ready_q = 1'b0;
+	always_ff @(negedge rclk) begin
+		dout_n       <= DDRAM_DOUT;
+		dout_ready_n <= DDRAM_DOUT_READY;
+	end
 	always_ff @(posedge rclk) begin
-		dout_q       <= DDRAM_DOUT;
-		dout_ready_q <= DDRAM_DOUT_READY;
+		dout_q       <= dout_n;
+		dout_ready_q <= dout_ready_n;
 	end
 	wire [63:0] dout       = DOUT_REG ? dout_q       : DDRAM_DOUT;
 	wire        dout_ready = DOUT_REG ? dout_ready_q : DDRAM_DOUT_READY;
