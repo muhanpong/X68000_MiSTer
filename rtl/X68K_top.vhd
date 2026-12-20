@@ -195,6 +195,8 @@ signal pixel_ce_pipe :std_logic_vector(1 downto 0);
 signal pixel_sync_pipe :std_logic_vector(4 downto 0);
 
 signal	dbus	:std_logic_vector(15 downto 0);
+signal	dbus_io	:std_logic_vector(15 downto 0);
+signal	dbus_w	:std_logic_vector(15 downto 0);
 signal	abus	:std_logic_vector(23 downto 0);
 signal	b_as	:std_logic;
 signal	b_udsn	:std_logic;
@@ -3131,6 +3133,9 @@ begin
 	dbus<=	dma_odat			when dma_doe='1' else
 			mpu_od				when mpu_oe='1' and dma_bconte='0' else
 			m_odat				when m_doe='1' else
+			dbus_io;
+
+	dbus_io<=
 			nv_rdat				when nv_doe='1' else
 			vr_rdat				when vr_doe='1' else
 			mfp_odat & mfp_odat	when mfp_doe='1' else
@@ -3150,6 +3155,20 @@ begin
 			x"ff" & sysp_rdat	when sysp_doe='1' else
 			x"00" & midi_odat	when midi_doe='1' else
 			(others=>'0');
+
+	-- Write data. In the X68030 build it leaves out the RAM read data
+	-- (m_odat), which is on the bus only while it reads RAM (m_doe, R/W high):
+	-- the memory map and vcreg use their write data only under a write
+	-- strobe, so they see the same value, and the timing analysis no longer
+	-- takes RAM read data (memcont, 80 MHz) on to the write data registers.
+	GDW0: if CPU030 = 0 generate
+		dbus_w<=dbus;
+	end generate;
+	GDW1: if CPU030 /= 0 generate
+		dbus_w<=	dma_odat			when dma_doe='1' else
+				mpu_od				when mpu_oe='1' and dma_bconte='0' else
+				dbus_io;
+	end generate;
 
 	b_ack<=	'0' when m_ack='1' else
 			'1';
@@ -3173,7 +3192,7 @@ begin
 	MMP	:X68mmapCV port map(
 		m_addr	=>abus(23 downto 0),
 		m_rdat	=>m_odat,
-		m_wdat	=>dbus,
+		m_wdat	=>dbus_w,
 		m_doe	=>m_doe,
 		m_uds	=>b_udsn,
 		m_lds	=>b_ldsn,
@@ -3760,7 +3779,7 @@ begin
 	vreg	:vcreg port map(
 		addr	=>abus(23 downto 0),
 		rdat	=>vr_rdat,
-		wdat	=>dbus,
+		wdat	=>dbus_w,
 		rd		=>b_rd,
 		wr		=>b_wr,
 		doe		=>vr_doe,

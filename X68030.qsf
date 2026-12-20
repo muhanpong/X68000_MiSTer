@@ -67,6 +67,10 @@ set_global_assignment -name VERILOG_MACRO "X68030=1"
 # X68030: no YC (composite / S-Video) output on the analog port, for area
 set_global_assignment -name VERILOG_MACRO "MISTER_DISABLE_YC=1"
 set_global_assignment -name QIP_FILE rtl/x68030/x68030.qip
+# X68030: the GVRAM fill address drives the port-B address of all the GVRAM
+# block RAMs, across the chip; copies of its registers, each for nearby ones
+set_instance_assignment -name MAX_FANOUT 32 -to "emu:emu|X68K_top:X68K_top|gvram_ctrl:GVRAM_CTRL_I|fill_cnt[*]"
+set_instance_assignment -name MAX_FANOUT 32 -to "emu:emu|X68K_top:X68K_top|gvram_ctrl:GVRAM_CTRL_I|fill_row[*]"
 set_global_assignment -name PRE_FLOW_SCRIPT_FILE "quartus_sh:sys/build_id.tcl"
 set_location_assignment PIN_U9 -to ADC_CONVST
 set_location_assignment PIN_V10 -to ADC_SCK
