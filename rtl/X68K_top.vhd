@@ -1113,6 +1113,9 @@ port(
 end component;
 
 component tvram_ddr
+generic(
+	DOUT_REG          : integer := 0
+);
 port(
 	rclk              : in  std_logic;
 	vclk              : in  std_logic;
@@ -3395,7 +3398,9 @@ begin
 		rstn		=>mem_rstn
 	);
 
-	TVRAM_DDR_I : tvram_ddr port map(
+	TVRAM_DDR_I : tvram_ddr generic map(
+		DOUT_REG          => CPU030
+	) port map(
 		rclk              => ramclk,
 		vclk              => vidclk,
 		ram_ce            => ram_ce,

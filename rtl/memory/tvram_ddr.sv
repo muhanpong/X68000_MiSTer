@@ -1,4 +1,11 @@
-module tvram_ddr (
+module tvram_ddr #(
+	// 1: DDRAM_DOUT and DDRAM_DOUT_READY pass through one register before use
+	// (X68030 build). The HPS read data then reaches the MLAB write ports from
+	// a fabric register, not straight from the f2sdram port, whose hold
+	// margin into the MLABs is a few ps. Everything that depends on read data
+	// sees it one clock later.
+	parameter DOUT_REG = 0
+) (
 	input  logic        rclk,
 	input  logic        vclk,
 	input  logic        ram_ce,
@@ -79,33 +86,42 @@ module tvram_ddr (
 	wire t0_miss = t0_rd && (!t0_valid || t0_tag != t0_addr[21:6]);
 	wire t1_miss = t1_rd && (!t1_valid || t1_tag != t1_addr[21:6]);
 
-	wire fill_we0 = (state == S_VID_DATA) && DDRAM_DOUT_READY && fill_t0 && ram_ce;
-	wire fill_we1 = (state == S_VID_DATA) && DDRAM_DOUT_READY && fill_t1 && ram_ce;
+	logic [63:0] dout_q = 64'd0;
+	logic        dout_ready_q = 1'b0;
+	always_ff @(posedge rclk) begin
+		dout_q       <= DDRAM_DOUT;
+		dout_ready_q <= DDRAM_DOUT_READY;
+	end
+	wire [63:0] dout       = DOUT_REG ? dout_q       : DDRAM_DOUT;
+	wire        dout_ready = DOUT_REG ? dout_ready_q : DDRAM_DOUT_READY;
+
+	wire fill_we0 = (state == S_VID_DATA) && dout_ready && fill_t0 && ram_ce;
+	wire fill_we1 = (state == S_VID_DATA) && dout_ready && fill_t1 && ram_ce;
 
 	CACHEMEMWN #(.awidth(6), .ramtype("MLAB")) T00Rcache (
-		.data(DDRAM_DOUT[15:0]),  .rdaddress(t0_addr[5:0]), .rdclock(vclk),
+		.data(dout[15:0]),  .rdaddress(t0_addr[5:0]), .rdclock(vclk),
 		.wraddress(fill_count), .wrclock(rclk), .wren(fill_we0), .q(t0_rdat0));
 	CACHEMEMWN #(.awidth(6), .ramtype("MLAB")) T01Rcache (
-		.data(DDRAM_DOUT[31:16]), .rdaddress(t0_addr[5:0]), .rdclock(vclk),
+		.data(dout[31:16]), .rdaddress(t0_addr[5:0]), .rdclock(vclk),
 		.wraddress(fill_count), .wrclock(rclk), .wren(fill_we0), .q(t0_rdat1));
 	CACHEMEMWN #(.awidth(6), .ramtype("MLAB")) T02Rcache (
-		.data(DDRAM_DOUT[47:32]), .rdaddress(t0_addr[5:0]), .rdclock(vclk),
+		.data(dout[47:32]), .rdaddress(t0_addr[5:0]), .rdclock(vclk),
 		.wraddress(fill_count), .wrclock(rclk), .wren(fill_we0), .q(t0_rdat2));
 	CACHEMEMWN #(.awidth(6), .ramtype("MLAB")) T03Rcache (
-		.data(DDRAM_DOUT[63:48]), .rdaddress(t0_addr[5:0]), .rdclock(vclk),
+		.data(dout[63:48]), .rdaddress(t0_addr[5:0]), .rdclock(vclk),
 		.wraddress(fill_count), .wrclock(rclk), .wren(fill_we0), .q(t0_rdat3));
 
 	CACHEMEMWN #(.awidth(6), .ramtype("MLAB")) T10Rcache (
-		.data(DDRAM_DOUT[15:0]),  .rdaddress(t1_addr[5:0]), .rdclock(vclk),
+		.data(dout[15:0]),  .rdaddress(t1_addr[5:0]), .rdclock(vclk),
 		.wraddress(fill_count), .wrclock(rclk), .wren(fill_we1), .q(t1_rdat0));
 	CACHEMEMWN #(.awidth(6), .ramtype("MLAB")) T11Rcache (
-		.data(DDRAM_DOUT[31:16]), .rdaddress(t1_addr[5:0]), .rdclock(vclk),
+		.data(dout[31:16]), .rdaddress(t1_addr[5:0]), .rdclock(vclk),
 		.wraddress(fill_count), .wrclock(rclk), .wren(fill_we1), .q(t1_rdat1));
 	CACHEMEMWN #(.awidth(6), .ramtype("MLAB")) T12Rcache (
-		.data(DDRAM_DOUT[47:32]), .rdaddress(t1_addr[5:0]), .rdclock(vclk),
+		.data(dout[47:32]), .rdaddress(t1_addr[5:0]), .rdclock(vclk),
 		.wraddress(fill_count), .wrclock(rclk), .wren(fill_we1), .q(t1_rdat2));
 	CACHEMEMWN #(.awidth(6), .ramtype("MLAB")) T13Rcache (
-		.data(DDRAM_DOUT[63:48]), .rdaddress(t1_addr[5:0]), .rdclock(vclk),
+		.data(dout[63:48]), .rdaddress(t1_addr[5:0]), .rdclock(vclk),
 		.wraddress(fill_count), .wrclock(rclk), .wren(fill_we1), .q(t1_rdat3));
 
 	logic        cpu_done = 1'b0;
@@ -279,7 +295,7 @@ module tvram_ddr (
 			end
 
 			S_VID_DATA: begin
-				if (DDRAM_DOUT_READY) begin
+				if (dout_ready) begin
 					fill_count <= fill_count + 1'd1;
 					if (fill_count == 6'd63) begin
 						if (fill_t0) t0_valid <= 1'b1;
@@ -297,8 +313,8 @@ module tvram_ddr (
 			end
 
 			S_CPU_RD_DATA: begin
-				if (DDRAM_DOUT_READY) begin
-					cpu_rdat <= select_word(DDRAM_DOUT, cpu_lane);
+				if (dout_ready) begin
+					cpu_rdat <= select_word(dout, cpu_lane);
 					cpu_done <= 1'b1;
 					state    <= S_IDLE;
 				end
@@ -324,8 +340,8 @@ module tvram_ddr (
 			end
 
 			S_CPU_RMW_RD_DATA: begin
-				if (DDRAM_DOUT_READY) begin
-					rmw_result <= (select_word(DDRAM_DOUT, cpu_lane) & ~cpu_mask_l) |
+				if (dout_ready) begin
+					rmw_result <= (select_word(dout, cpu_lane) & ~cpu_mask_l) |
 					              (cpu_wdat_l & cpu_mask_l);
 					state <= S_CPU_RMW_WR_CMD;
 				end
@@ -354,8 +370,8 @@ module tvram_ddr (
 			end
 
 			S_CPY_RD_DATA: begin
-				if (DDRAM_DOUT_READY) begin
-					cpy_buffer[cpy_count[4:0]] <= DDRAM_DOUT;
+				if (dout_ready) begin
+					cpy_buffer[cpy_count[4:0]] <= dout;
 					cpy_count <= cpy_count + 1'd1;
 					if (cpy_count == 6'd31) begin
 						cpy_count <= 6'd0;
