@@ -256,6 +256,18 @@ signal	mem_ram_ack	:std_logic;
 signal	sdram_ram_rd	:std_logic;
 signal	sdram_ram_wr	:std_logic_vector(1 downto 0);
 signal	sdram_ram_rmw	:std_logic_vector(1 downto 0);
+-- memcont's CPU port: the memory map's requests, or (X68030) the processor's
+-- native port while it holds the port (fr_act)
+signal	mc_addrw	:std_logic_vector(RAMAWIDTH-2 downto 0);
+signal	mc_wdat		:std_logic_vector(15 downto 0);
+signal	mc_rd		:std_logic;
+signal	mc_wr		:std_logic_vector(1 downto 0);
+signal	mc_rmw		:std_logic_vector(1 downto 0);
+signal	fr_act		:std_logic;
+signal	fr_addr		:std_logic_vector(23 downto 1);
+signal	fr_rd		:std_logic;
+signal	fr_wr		:std_logic_vector(1 downto 0);
+signal	fr_wdat		:std_logic_vector(15 downto 0);
 signal	tv_is_tvram	:std_logic;
 signal	tv_cpu_ack	:std_logic;
 signal	tv_cpu_rdat	:std_logic_vector(15 downto 0);
@@ -939,7 +951,8 @@ signal vr_DC            :std_logic;
 
 component x68030_cpu
 	generic(
-		HIGH_BERR : integer := 0
+		HIGH_BERR : integer := 0;
+		FAST      : integer := 0
 	);
 	port(
 		clk         : in  std_logic;
@@ -963,6 +976,13 @@ component x68030_cpu
 		vec_addr    : in  std_logic_vector(23 downto 0);
 		dma_wr      : in  std_logic;
 		dma_addr    : in  std_logic_vector(23 downto 0);
+		fr_act      : out std_logic;
+		fr_addr     : out std_logic_vector(23 downto 1);
+		fr_rd       : out std_logic;
+		fr_wr       : out std_logic_vector(1 downto 0);
+		fr_wdat     : out std_logic_vector(15 downto 0);
+		fr_rdat     : in  std_logic_vector(15 downto 0);
+		fr_ack      : in  std_logic;
 		dbg_pc      : out std_logic_vector(31 downto 0);
 		dbg_vbr     : out std_logic_vector(31 downto 0);
 		dbg_cacr    : out std_logic_vector(31 downto 0);
@@ -3010,7 +3030,8 @@ begin
 
 	G68030: if CPU030 /= 0 generate
 	MPU : x68030_cpu generic map(
-		HIGH_BERR => 0
+		HIGH_BERR => 0,
+		FAST      => 1
 	) port map(
 		clk         => sysclk,
 		sys_ce      => sys_ce,
@@ -3033,6 +3054,13 @@ begin
 		vec_addr    => int_addr,
 		dma_wr      => dma_wr030,
 		dma_addr    => dma_addr,
+		fr_act      => fr_act,
+		fr_addr     => fr_addr,
+		fr_rd       => fr_rd,
+		fr_wr       => fr_wr,
+		fr_wdat     => fr_wdat,
+		fr_rdat     => mem_ram_rdat,
+		fr_ack      => mem_ram_ack,
 		dbg_pc      => open,
 		dbg_vbr     => open,
 		dbg_cacr    => open,
@@ -3363,6 +3391,25 @@ begin
 	sdram_ram_wr  <= ram_wr  when tv_is_tvram = '0' and gv_is_bram_word = '0' else "00";
 	sdram_ram_rmw <= ram_rmw when tv_is_tvram = '0' and gv_is_bram_word = '0' else "00";
 
+	GMC0: if CPU030 = 0 generate
+	mc_addrw <= ram_addrw;
+	mc_wdat  <= ram_wdat;
+	mc_rd    <= sdram_ram_rd;
+	mc_wr    <= sdram_ram_wr;
+	mc_rmw   <= sdram_ram_rmw;
+	end generate;
+
+	-- X68030: main RAM and ROM reads of the processor's native port (x68030_cpu
+	-- FAST). It holds the port only while the X68000 bus is idle, so the memory
+	-- map has no request then.
+	GMC1: if CPU030 /= 0 generate
+	mc_addrw <= ('0' & fr_addr) when fr_act = '1' else ram_addrw;
+	mc_wdat  <= fr_wdat when fr_act = '1' else ram_wdat;
+	mc_rd    <= fr_rd   when fr_act = '1' else sdram_ram_rd;
+	mc_wr    <= fr_wr   when fr_act = '1' else sdram_ram_wr;
+	mc_rmw   <= "00"    when fr_act = '1' else sdram_ram_rmw;
+	end generate;
+
 	ram_rdat <= tv_cpu_rdat when tv_is_tvram = '1' else
 	            gv_cpu_rdat when gv_is_bram_word = '1' else
 	            mem_ram_rdat;
@@ -3396,12 +3443,12 @@ begin
 		PMEMADR		=>pMemAdr,
 		PMEMDAT		=>pMemDat,
 
-		b_addr		=>ram_addrw,
-		b_wdat		=>ram_wdat,
+		b_addr		=>mc_addrw,
+		b_wdat		=>mc_wdat,
 		b_rdat		=>mem_ram_rdat,
-		b_rd		=>sdram_ram_rd,
-		b_wr		=>sdram_ram_wr,
-		b_rmw		=>sdram_ram_rmw,
+		b_rd		=>mc_rd,
+		b_wr		=>mc_wr,
+		b_rmw		=>mc_rmw,
 		b_rmwmsk	=>ram_rmwmask,
 		b_ack		=>mem_ram_ack,
 		

@@ -27,8 +27,13 @@
 //   VBR = 0 and a 68000's exception sequence.  Here the 68030's IACK cycle //
 //   is answered with the vector number: the bridge arms INTcont (FC = 7),  //
 //   runs the two word reads of the autovector entry that INTcont expects   //
-//   (they acknowledge the device as before), takes the vector number from //
+//   (they acknowledge the device as before), takes the vector number from  //
 //   the address INTcont puts on the bus, and returns it as an 8-bit port.  //
+//   INTcont pulses the device's acknowledge between the first and second   //
+//   DTACK after those reads and holds off vector updates until the second. //
+//   A 68000 gave it those edges with its stack pushes; here the following  //
+//   accesses may all go to the native port, so the bridge runs two dummy   //
+//   word reads of $000000 before it answers the processor.                 //
 //   The processor then fetches VBR + 4 * vector itself, so VBR may move.   //
 //                                                                          //
 // * Bus errors that the 24-bit bus cannot see: CPU space other than IACK   //
@@ -46,13 +51,40 @@
 //                                                                          //
 // Read-modify-write (TAS, CAS) is run as separate cycles: the X68000 core  //
 // does not lock the bus for fx68k's TAS either.                            //
+//                                                                          //
+// FAST = 1: main RAM ($000000-$BFFFFF) and ROM reads ($F00000-$FFFFFF)     //
+// bypass the X68000 bus.  They take the AP68030's native port (FAST_PORT): //
+// one request per longword, or four longwords for a cache line fill        //
+// (burst), served here straight from the memory controller's CPU port      //
+// (memcont's b_ port, which the memory map otherwise drives) and answered  //
+// as 32-bit data.  The memory map's own address mapping for these ranges   //
+// is the identity (SDRAM word address = A23-A1), so fr_addr is that too.   //
+// What stays on the X68000 bus: everything else, CPU space, writes to ROM  //
+// (ignored there), read-modify-write, and every access while the IPL ROM   //
+// is mapped at $000000 (after a reset or the RESET instruction, until the  //
+// first access with A23 set, as X68mmapCV's IPLen).                        //
+//                                                                          //
+// The CPU port of the memory controller works at the X68000 bus rate: its  //
+// ack is b_ack_q (sampled at sys_ce) AND the current request's hit, and a  //
+// write is taken into the write cache at a sys_ce clock.  So:              //
+// * a read word is taken at least two clocks after its address (the block  //
+//   cache RAM reads on the clock edge) with ack high; within a cache line  //
+//   the address steps on with the read held, two clocks a word on hits;    //
+// * a write word is held through a sys_ce, and is done when ack is high    //
+//   in the clock after that sys_ce (b_ack_q then holds that write's hit).  //
+// The port is taken only when the X68000 bus is free (the same rule as a   //
+// bus cycle: not on sys_ce, the DMAC not owning it), cpu_idle stays low    //
+// while it is held, and after each request cpu_idle is high for a sys_ce,  //
+// so the DMAC is never kept off the bus for more than one request.         //
 //--------------------------------------------------------------------------//
 
 module x68030_cpu
 #(
 	parameter HIGH_BERR = 0,   // 1: A31-A24 != 0 is a bus error, 0: ignored (X68030)
-	parameter COPRO = 0        // 1: the AP68030's coprocessor interface (no coprocessor
+	parameter COPRO = 0,       // 1: the AP68030's coprocessor interface (no coprocessor
 	                           // is on this bus: every CpID 1-7 access is a bus error)
+	parameter FAST = 0         // 1: main RAM and ROM reads through the native port and
+	                           // the memory controller's CPU port (fr_*)
 )
 (
 	input             clk,         // sysclk (40 MHz)
@@ -80,6 +112,15 @@ module x68030_cpu
 	// DMAC write snoop
 	input             dma_wr,      // level: a DMAC write cycle is on the bus
 	input      [23:0] dma_addr,
+
+	// FAST: the memory controller's CPU port (memcont b_*), while fr_act
+	output reg        fr_act,
+	output reg [23:1] fr_addr,
+	output reg        fr_rd,
+	output reg  [1:0] fr_wr,       // [1]: D15-D8, [0]: D7-D0
+	output reg [15:0] fr_wdat,
+	input      [15:0] fr_rdat,
+	input             fr_ack,
 
 	// observation
 	output     [31:0] dbg_pc,
@@ -124,7 +165,17 @@ always @(posedge clk) begin
 	snp_a    <= dma_addr;
 end
 
-ap030_top #(.USE_CE(1), .EC030(1), .COPRO(COPRO)) cpu
+// native port
+wire        fast_req, fast_rw, fast_burst;
+wire [31:0] fast_addr, fast_wdata;
+wire  [2:0] fast_fc;
+wire  [3:0] fast_be;
+wire        fast_match, fast_ready;
+reg         fvalid, flast;
+reg   [1:0] fword;
+reg  [31:0] frdata;
+
+ap030_top #(.USE_CE(1), .EC030(1), .COPRO(COPRO), .FAST_PORT(FAST)) cpu
 (
 	.clk(clk), .ce(cpu_ce),
 	.a(cpu_a), .fc(cpu_fc), .siz(cpu_siz), .rw(cpu_rw), .rmc_n(),
@@ -137,9 +188,10 @@ ap030_top #(.USE_CE(1), .EC030(1), .COPRO(COPRO)) cpu
 	.ipl_n(ipl_n), .ipend_n(),
 	.reset_n_i(reset_n), .reset_n_oe(cpu_rst_oe),
 	.cdis_n(1'b1), .mmudis_n(1'b1), .refill_n(), .status_n(),
-	.fast_req(), .fast_addr(), .fast_fc(), .fast_rw(), .fast_ci(), .fast_burst(),
-	.fast_be(), .fast_wdata(), .fast_match(1'b0), .fast_ready(1'b0),
-	.fast_valid(1'b0), .fast_last(1'b0), .fast_word(2'd0), .fast_rdata(32'd0),
+	.fast_req(fast_req), .fast_addr(fast_addr), .fast_fc(fast_fc), .fast_rw(fast_rw),
+	.fast_ci(), .fast_burst(fast_burst), .fast_be(fast_be), .fast_wdata(fast_wdata),
+	.fast_match(fast_match), .fast_ready(fast_ready),
+	.fast_valid(fvalid), .fast_last(flast), .fast_word(fword), .fast_rdata(frdata),
 	.dbg_pc(dbg_pc), .dbg_sr(), .dbg_state(), .dbg_inst(),
 	.tm_pop(), .tm_md(), .tm_ir(), .tm_q(), .tm_qn(), .tm_scan(), .tm_flush(),
 	.fetch_stop_v(1'b0), .fetch_stop(32'd0), .fetch_scan_v(1'b0), .fetch_scan_to(32'd0),
@@ -162,6 +214,30 @@ wire c_uds     = ~cpu_a[0];                             // 16-bit port byte enab
 wire c_lds     =  cpu_a[0] | (cpu_siz != 2'b01);
 wire can_start = ~sys_ce & ~dma_busy;
 
+// IPL ROM mapped at $000000 (X68mmapCV's IPLen, reset by srstn = CPU reset or
+// RESET instruction): cleared by a bus cycle with A23 set at sys_ce
+reg  ovl = 1'b1;
+always @(posedge clk)
+	if (~reset_n | cpu_rst_oe) ovl <= 1'b1;
+	else if (sys_ce & ~as_n & eab[23]) ovl <= 1'b0;
+
+assign fast_match = (FAST != 0) && !ovl && (fast_fc != 3'b111) &&
+                    (HIGH_BERR == 0 || fast_addr[31:24] == 8'h00) &&
+                    (fast_addr[23:22] != 2'b11 ||                        // main RAM
+                     (fast_addr[23:20] == 4'hF && fast_rw));             // ROM, reads
+assign fast_ready = (st == S_FRDY);
+
+// FAST request, as taken
+reg  [23:4] f_line;
+reg   [1:0] f_lw;          // longword in the line
+reg   [1:0] f_n;           // beats left after this one
+reg         f_half;        // 0: the high word (A1 = 0), 1: the low word
+reg   [3:0] f_be;
+reg  [31:0] f_wd;
+reg  [15:0] f_hi;
+reg         f_age;         // the address has been on the port for a clock edge
+reg         f_cep;         // the clock after a sys_ce clock
+
 localparam S_IDLE  = 4'd0,   // waiting for a processor cycle
            S_XFER  = 4'd1,   // X68000 cycle open, waiting for DTACK/BERR
            S_LATCH = 4'd2,   // DTACK seen: latch data, close the X68000 cycle
@@ -173,11 +249,15 @@ localparam S_IDLE  = 4'd0,   // waiting for a processor cycle
            S_IRD   = 4'd8,   // IACK: vector table read open
            S_IREC  = 4'd9,   // IACK: AS negated until a sys_ce has seen it
            S_ICLR  = 4'd10,  // IACK: a neutral address until INTcont disarms
-           S_IRESP = 4'd11;  // IACK: vector number to the processor
+           S_IRESP = 4'd11,  // IACK: vector number to the processor
+           S_FRDY  = 4'd12,  // FAST: port held, fast_ready until a processor clock takes it
+           S_FRD   = 4'd13,  // FAST: reading words
+           S_FWR   = 4'd14,  // FAST: writing words
+           S_FREC  = 4'd15;  // FAST: port given back; cpu_idle until a sys_ce, last beat taken
 
 reg [3:0] st = S_IDLE;
 reg [2:0] ilvl;
-reg       irn;               // second vector table read
+reg [1:0] irn;               // 0, 1: vector table words; 2, 3: dummy reads
 reg [7:0] ivec;
 reg       idle_r = 1'b1;
 
@@ -191,8 +271,13 @@ always @(posedge clk) begin
 		dsack0_n <= 1'b1; dsack1_n <= 1'b1; cpu_berr_n <= 1'b1; cpu_ciin_n <= 1'b1;
 		cpu_d_i <= 32'd0;
 		idle_r <= 1'b1;
+		fr_act <= 1'b0; fr_rd <= 1'b0; fr_wr <= 2'b00;
+		fvalid <= 1'b0; flast <= 1'b0;
 	end else begin
 		idle_r <= 1'b0;
+		f_cep  <= sys_ce;
+		f_age  <= 1'b1;
+		if (fvalid & cpu_ce) begin fvalid <= 1'b0; flast <= 1'b0; end   // beat taken
 		case (st)
 		S_IDLE: begin
 			idle_r <= 1'b1;
@@ -219,7 +304,91 @@ always @(posedge clk) begin
 					cpu_ciin_n <= ~c_ci;
 					st <= S_XFER;
 				end
+			end else if (FAST != 0 && fast_req && can_start) begin
+				idle_r <= 1'b0;
+				fr_act <= 1'b1;
+				st <= S_FRDY;
 			end
+		end
+
+		// ---- FAST: native port requests -------------------------------
+		S_FRDY: begin
+			if (~fast_req) begin
+				fr_act <= 1'b0;                          // withdrawn (not expected)
+				st <= S_FREC;
+			end else if (cpu_ce) begin                   // taken at this edge
+				f_line <= fast_addr[23:4];
+				f_lw   <= fast_addr[3:2];
+				f_n    <= fast_burst ? 2'd3 : 2'd0;
+				f_be   <= fast_be;
+				f_wd   <= fast_wdata;
+				f_age  <= 1'b0;
+				f_cep  <= 1'b0;
+				if (fast_rw) begin
+					fr_addr <= {fast_addr[23:2], 1'b0};
+					fr_rd   <= 1'b1;
+					f_half  <= 1'b0;
+					st <= S_FRD;
+				end else begin
+					// the first word with a byte to write
+					f_half  <= ~|fast_be[3:2];
+					fr_addr <= {fast_addr[23:2], ~|fast_be[3:2]};
+					fr_wdat <= |fast_be[3:2] ? fast_wdata[31:16] : fast_wdata[15:0];
+					fr_wr   <= |fast_be[3:2] ? fast_be[3:2] : fast_be[1:0];
+					st <= S_FWR;
+				end
+			end
+		end
+
+		S_FRD: begin
+			if (f_age && fr_ack) begin
+				if (~f_half) begin
+					f_hi    <= fr_rdat;
+					f_half  <= 1'b1;
+					fr_addr[1] <= 1'b1;
+					f_age   <= 1'b0;
+				end else if (~fvalid | cpu_ce) begin     // the last beat is (being) taken
+					frdata <= {f_hi, fr_rdat};
+					fword  <= f_lw;
+					fvalid <= 1'b1;
+					flast  <= (f_n == 2'd0);
+					if (f_n == 2'd0) begin
+						fr_rd  <= 1'b0;
+						fr_act <= 1'b0;
+						st <= S_FREC;
+					end else begin
+						f_n    <= f_n - 2'd1;
+						f_lw   <= f_lw + 2'd1;           // wraps in the line
+						f_half <= 1'b0;
+						fr_addr <= {f_line, f_lw + 2'd1, 1'b0};
+						f_age  <= 1'b0;
+					end
+				end
+			end
+		end
+
+		S_FWR: begin
+			if (f_cep && fr_ack) begin                   // taken at the last sys_ce
+				if (~f_half && |f_be[1:0]) begin
+					f_half  <= 1'b1;
+					fr_addr[1] <= 1'b1;
+					fr_wdat <= f_wd[15:0];
+					fr_wr   <= f_be[1:0];
+					f_cep   <= 1'b0;
+				end else begin
+					fr_wr  <= 2'b00;
+					fr_act <= 1'b0;
+					fvalid <= 1'b1;                      // no beat is pending on a write
+					flast  <= 1'b1;
+					fword  <= f_lw;
+					st <= S_FREC;
+				end
+			end
+		end
+
+		S_FREC: begin
+			idle_r <= 1'b1;
+			if (sys_ce & idle_r & ~fvalid) st <= S_IDLE;
 		end
 
 		S_XFER: begin
@@ -263,7 +432,7 @@ always @(posedge clk) begin
 				// INTcont is armed at this edge; the reads must not carry FC = 7
 				fc  <= 3'b101;
 				eab <= {17'h00000, 2'b11, ilvl, 1'b0};   // $60 + 4 * level (A23-A1)
-				irn <= 1'b0;
+				irn <= 2'd0;
 				st  <= S_IRDW;
 			end
 		end
@@ -277,7 +446,7 @@ always @(posedge clk) begin
 
 		S_IRD: begin
 			if (~dtack_n || ~berr_n) begin
-				if (~irn) ivec <= ~berr_n ? 8'h18 : vec_addr[9:2];   // spurious on BERR
+				if (irn == 2'd0) ivec <= ~berr_n ? 8'h18 : vec_addr[9:2];   // spurious on BERR
 				as_n <= 1'b1; uds_n <= 1'b1; lds_n <= 1'b1;
 				st <= S_IREC;
 			end
@@ -285,14 +454,12 @@ always @(posedge clk) begin
 
 		S_IREC: begin
 			if (sys_ce) begin
-				if (~irn) begin
-					irn <= 1'b1;
+				irn <= irn + 2'd1;
+				if (irn == 2'd0)
 					eab[1] <= 1'b1;                      // second word of the entry
-					st  <= S_IRDW;
-				end else begin
+				else
 					eab <= 23'd0;                        // outside $60-$7F: disarms INTcont
-					st  <= S_ICLR;
-				end
+				st <= (irn == 2'd3) ? S_ICLR : S_IRDW;
 			end
 		end
 

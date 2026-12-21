@@ -7,6 +7,7 @@
 
 module tb;
 parameter COPRO = 0;   // the bridge's: run.sh builds both
+parameter FAST = 0;    // the bridge's native port path (a model of memcont's CPU port below)
 
 reg clk = 1'b0;
 always #12.5 clk = ~clk;                       // 40 MHz
@@ -37,7 +38,14 @@ reg         dma_own = 1'b0, dma_as = 1'b1, dma_rwn = 1'b1, dma_uds = 1'b1, dma_l
 reg  [23:0] dma_addr = 24'd0;
 reg  [15:0] dma_dout = 16'd0;
 
-x68030_cpu #(.COPRO(COPRO)) dut
+wire        fr_act, fr_rd;
+wire [23:1] fr_addr;
+wire  [1:0] fr_wr;
+wire [15:0] fr_wdat;
+reg  [15:0] fr_rdat = 16'd0;
+wire        fr_ack;
+
+x68030_cpu #(.COPRO(COPRO), .FAST(FAST)) dut
 (
 	.clk(clk), .sys_ce(sys_ce), .speed(speed[1:0]), .reset_n(reset_n), .reset_out_n(),
 	.as_n(as_n), .rw_n(rw_n), .uds_n(uds_n), .lds_n(lds_n), .fc(fc), .eab(eab),
@@ -48,6 +56,8 @@ x68030_cpu #(.COPRO(COPRO)) dut
 `else
 	.dma_wr(dma_own & ~dma_as & ~dma_rwn), .dma_addr(dma_addr),
 `endif
+	.fr_act(fr_act), .fr_addr(fr_addr), .fr_rd(fr_rd), .fr_wr(fr_wr), .fr_wdat(fr_wdat),
+	.fr_rdat(fr_rdat), .fr_ack(fr_ack),
 	.dbg_pc(pc), .dbg_vbr(), .dbg_cacr(), .dbg_halted(halted)
 );
 
@@ -166,6 +176,104 @@ end
 always @(posedge clk) if (iack6) irq6 <= 1'b0;
 
 //---------------------------------------------------------------------------
+// memcont's CPU port as cachecont answers it, for the native port (FAST):
+// four block-read cache blocks of 256 bytes, filled from the block start a
+// word every one or two clocks after a random delay on a miss; a read is
+// acked while its word is in the cache; a write while no block holding its
+// address is being filled and a random write-cache busy is off, and it is
+// taken at sys_ce.  ack = b_ack_q (backx at the last sys_ce) and backx.
+// Read data: a RAM read on the clock edge.  Contents: the same ram[] as the
+// X68000 bus model (the real cache keeps them coherent the same way).
+//---------------------------------------------------------------------------
+wire        mc_ram   = (fr_addr[23:20] == 4'h0);
+reg  [23:8] blk_tag [0:3];
+reg   [3:0] blk_val = 4'd0;
+reg   [7:0] blk_fill [0:3];                    // words present: 0..blk_fill-1
+reg   [1:0] blk_next = 2'd0;
+reg         filling = 1'b0;
+reg   [1:0] fill_b;
+reg   [5:0] fill_wait;
+reg         wbusy = 1'b0;
+reg         back_q = 1'b0;
+integer     f_reads = 0, f_writes = 0, f_bursts = 0, f_beats = 0;
+
+function automatic [2:0] blk_of(input [23:1] a);   // {hit, block}
+	integer k;
+	blk_of = 3'b000;
+	for (k = 0; k < 4; k = k + 1)
+		if (blk_val[k] && blk_tag[k] == a[23:8]) blk_of = {1'b1, k[1:0]};
+endfunction
+
+wire  [2:0] mb = blk_of(fr_addr);
+wire        mc_brack = fr_rd && mb[2] && ({1'b0, fr_addr[7:1]} < {1'b0, blk_fill[mb[1:0]]} || blk_fill[mb[1:0]] == 8'd128);
+wire        mc_filling_here = filling && blk_tag[fill_b] == fr_addr[23:8] && blk_val[fill_b];
+wire        mc_bwack = (fr_wr != 2'b00) && !mc_filling_here && !wbusy;
+wire        mc_backx = mc_brack || mc_bwack;
+assign      fr_ack = back_q && mc_backx;
+
+always @(posedge clk) begin
+	fr_rdat <= mc_ram ? ram[fr_addr[19:1]] : 16'h0000;
+	if (sys_ce) begin
+		back_q <= mc_backx;
+		if (mc_bwack && mc_ram) begin
+			if (fr_wr[1]) ram[fr_addr[19:1]][15:8] <= fr_wdat[15:8];
+			if (fr_wr[0]) ram[fr_addr[19:1]][7:0]  <= fr_wdat[7:0];
+		end
+		if ($urandom % 4 == 0) wbusy <= ~wbusy;
+	end
+	// miss: allocate a block and fill it
+	if (!filling && fr_rd && !mb[2]) begin
+		filling <= 1'b1; fill_b <= blk_next; blk_next <= blk_next + 2'd1;
+		blk_tag[blk_next] <= fr_addr[23:8]; blk_val[blk_next] <= 1'b1;
+		blk_fill[blk_next] <= 8'd0; fill_wait <= 6'd4 + ($urandom % 24);
+	end else if (filling) begin
+		if (fill_wait != 6'd0) fill_wait <= fill_wait - 6'd1;
+		else if ($urandom % 2) begin
+			if (blk_fill[fill_b] == 8'd127) begin blk_fill[fill_b] <= 8'd128; filling <= 1'b0; end
+			else blk_fill[fill_b] <= blk_fill[fill_b] + 8'd1;
+		end
+	end
+end
+
+// native port use, and its rules: the port only while the X68000 bus is idle
+reg fr_rd_l = 1'b0, fr_act_l = 1'b0;
+reg [2:0] ipl_l = 3'b111;
+reg irq6_l = 1'b0;
+always @(posedge clk) begin ipl_l <= ipl; irq6_l <= irq6; end
+reg [1:0] fr_wr_l = 2'b00;
+always @(posedge clk) begin
+	fr_rd_l <= fr_rd; fr_wr_l <= fr_wr; fr_act_l <= fr_act;
+	if (fr_act && !fr_act_l) begin
+		if (dut.fast_rw) f_reads = f_reads + 1; else f_writes = f_writes + 1;
+	end
+	if (dut.st == 4'd12 && dut.cpu_ce && dut.fast_req && dut.fast_burst) f_bursts = f_bursts + 1;
+	if (dut.fvalid && dut.cpu_ce) f_beats = f_beats + 1;
+`ifdef FTRACE
+	if (phase >= 5 && dut.st == 4'd12 && dut.cpu_ce && dut.fast_req)
+		$display("  cyc %0d: native %s %08x be %b burst %0d wd %08x  pc %08x", cycles, dut.fast_rw ? "R" : "W",
+		         dut.fast_addr, dut.fast_be, dut.fast_burst, dut.fast_wdata, pc);
+	if (phase >= 5 && dut.fvalid && dut.cpu_ce)
+		$display("  cyc %0d:   beat %0d %08x last %0d", cycles, dut.fword, dut.frdata, dut.flast);
+	if (phase >= 5 && (ipl != ipl_l || irq6 != irq6_l || iack6))
+		$display("  cyc %0d: ipl %b irq6 %0d iack6 %0d ackcount %0d", cycles, ipl, irq6, iack6, intc.ackcount);
+	if (phase >= 5 && las_n && !as_n)
+		$display("  cyc %0d: pins %s %06x fc%0d", cycles, rw_n ? "R" : "W", mpu_addr, fc);
+`endif
+	if (fr_act && (dma_own || !as_n)) begin
+		$display("ERROR: native port held while the X68000 bus is in use (dma %0d as %0d), cycle %0d", dma_own, as_n, cycles);
+		errors = errors + 1;
+	end
+	if (!fr_act && (fr_rd || fr_wr != 2'b00)) begin
+		$display("ERROR: native port request without the port, cycle %0d", cycles);
+		errors = errors + 1;
+	end
+	if (fr_act && (fr_rd || fr_wr != 2'b00) && !mc_ram && !(fr_rd && fr_addr[23:20] == 4'hF)) begin
+		$display("ERROR: native port outside main RAM / ROM reads: %06x, cycle %0d", {fr_addr, 1'b0}, cycles);
+		errors = errors + 1;
+	end
+end
+
+//---------------------------------------------------------------------------
 // DMAC model: takes the bus as DMA63450 does (at sys_ce, after AS rises, or
 // when cpu_idle says the bus is free), writes four words, gives it back
 //---------------------------------------------------------------------------
@@ -179,6 +287,12 @@ reg [2:0] dst = 3'd0;
 reg [4:0] di = 5'd0;
 reg [1:0] dburst = 2'd0;
 integer   dma_grants = 0, idle_grants = 0;
+integer   dma_wait = 0, dma_wait_max = 0;     // clocks from a DMAC request to its grant
+always @(posedge clk)
+	if (dma_req && dst == 3'd0) begin
+		dma_wait = dma_wait + 1;
+		if (dma_wait > dma_wait_max) dma_wait_max = dma_wait;
+	end else dma_wait = 0;
 
 always @(posedge clk) if (sys_ce) begin
 	lm_as <= mpu_as;
@@ -227,7 +341,16 @@ always @(posedge clk) begin
 end
 
 final begin
-	$display("DMAC grants %0d (on an idle bus %0d), errors %0d", dma_grants, idle_grants, errors);
+	$display("DMAC grants %0d (on an idle bus %0d), longest wait %0d clocks, errors %0d", dma_grants, idle_grants, dma_wait_max, errors);
+	if (FAST) $display("native port: %0d reads (%0d bursts), %0d writes, %0d beats", f_reads, f_bursts, f_writes, f_beats);
+	if (dma_wait_max > 256) begin                // about 16 clocks when fair
+		$display("ERROR: the DMAC waited %0d clocks for the bus", dma_wait_max);
+		errors = errors + 1;
+	end
+	if (FAST && f_bursts == 0) begin
+		$display("ERROR: no burst fill on the native port");
+		errors = errors + 1;
+	end
 	if (errors == 0) $display("PASS"); else $display("FAIL");
 end
 

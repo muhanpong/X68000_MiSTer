@@ -92,6 +92,31 @@ start:
         move.w  COUNTER(%a5),%d2
         cmp.w   %d1,%d2
         beq     fail3
+        | burst fills (IBE, DBE; IPL 1.3 itself leaves them off)
+        move.l  #0x3919,%d0             | WA DBE CD ED IBE CI EI: empty caches
+        movec   %d0,%cacr
+        lea     0x2100,%a0
+        move.l  #0x01020304,%d0
+        moveq   #31,%d1
+7:      move.l  %d0,(%a0)+
+        add.l   #0x11111111,%d0
+        dbra    %d1,7b
+        move.l  #0x3919,%d0             | empty them again: the reads miss
+        movec   %d0,%cacr
+        lea     0x2100,%a0
+        moveq   #2,%d1                  | start mid-line: the first fill wraps
+8:      move.l  %d1,%d2
+        mulu.l  #0x11111111,%d2
+        add.l   #0x01020304,%d2
+        cmp.l   (%a0,%d1.l*4),%d2
+        bne     fail3
+        addq.l  #1,%d1
+        and.l   #31,%d1
+        cmp.l   #2,%d1
+        bne     8b
+        bsr     ramtest                 | byte, word, misaligned with bursts on
+        tst.l   %d7
+        bne     fail
 
         | ---- 4: bus errors ---------------------------------------------
         move.w  #4,CHK(%a5)
@@ -175,6 +200,20 @@ start:
         bne     fail6
         addq.w  #1,%d1
         dbra    %d0,13b
+        | DMAC while every access goes to the native port (caches off)
+        moveq   #0,%d0
+        movec   %d0,%cacr
+        lea     DMAFLAG,%a0
+        clr.w   (%a0)
+        move.w  #64,DMAGO(%a5)
+        move.l  #200000,%d0
+14:     cmp.w   #0xAAAA,(%a0)
+        beq     15f
+        subq.l  #1,%d0
+        bne     14b
+        bra     fail6
+15:     move.l  #0x3111,%d0             | caches and bursts on again
+        movec   %d0,%cacr
 
         | ---- 7: MC68EC030: PMOVE to TC/CRP stores and translates nothing
         | (IPLROM 1.3 enables a table and compares to find an MMU)
