@@ -17,10 +17,10 @@
 //   on the data bus with SEL.  Arbitration always wins (one initiator).    //
 //   The target answers with BSY: Command Complete.  No answer within       //
 //   TCH:TCM x 512 SPC clocks (102.4 us each at 5 MHz): Time Out, with SEL  //
-//   still on the bus and the counter at 0.  Clearing Time Out with the     //
-//   counter at 0 lets SEL go; with a new time in the counter, the SPC      //
-//   waits again (the driver writes TEMP = 0 and $000258 there).  A time    //
-//   of 0 waits for ever.                                                   //
+//   still on the bus, the counter at 0 and SPC Busy still on.  Clearing    //
+//   Time Out with the counter at 0 lets SEL go; with a new time in the     //
+//   counter, the SPC waits again (the driver writes TEMP = 0 and $000258   //
+//   there).  A time of 0 waits for ever.                                   //
 // * Manual transfer (Set ACK / Reset ACK): the driver moves command,       //
 //   status and message bytes itself.  Output bytes are TEMP; for input,    //
 //   TEMP reads the byte on the bus, the one latched at Set ACK while ACK   //
@@ -167,7 +167,13 @@ end
 
 // ---- read data
 wire [7:0] psns = {s_req, ack, atn, selwait, s_bsy, s_phase};
-wire       sbusy = xfer | ~fempty | (selwait & ~ints[I_TO]);
+// SPC Busy stays on while SEL is out, a Time Out pending included, as the IPL
+// expects: after clearing Time Out with the counter at 0 it waits for Busy to
+// go off, and its Select loop reads INTS, then SSTS, and selects again when it
+// finds neither an interrupt nor Busy, clearing INTS on the way. With Busy
+// dropping at the Time Out, a Time Out landing between those two reads was
+// cleared that way and the wait ran another TCH:TCM (256 ms for the IPL).
+wire       sbusy = xfer | ~fempty | selwait;
 wire       strip = xfer | ~fempty | (connected & s_req & ~ack);
 wire [7:0] ssts = {connected, 1'b0, sbusy, strip, rstbus, tc == 24'd0, ffull, fempty};
 wire [7:0] tempr = (connected & s_io & ack)   ? tin :

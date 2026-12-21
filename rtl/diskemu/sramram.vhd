@@ -41,6 +41,11 @@ LIBRARY altera_mf;
 USE altera_mf.altera_mf_components.all;
 
 ENTITY sramram IS
+	GENERIC
+	(
+		-- power-on contents; "UNUSED" starts the SRAM blank
+		INIT_FILE		: STRING := "rtl/diskemu/sramdefault.hex"
+	);
 	PORT
 	(
 		address_a		: IN STD_LOGIC_VECTOR (12 DOWNTO 0);
@@ -75,7 +80,7 @@ BEGIN
 		clock_enable_output_a => "BYPASS",
 		clock_enable_output_b => "BYPASS",
 		indata_reg_b => "CLOCK0",
-		init_file => "rtl/diskemu/sramdefault.hex",
+		init_file => INIT_FILE,
 		init_file_layout => "PORT_A",
 		intended_device_family => "Cyclone V",
 		lpm_type => "altsyncram",

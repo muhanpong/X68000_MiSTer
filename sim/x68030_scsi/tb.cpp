@@ -427,6 +427,42 @@ static bool wait_int1(int n) {
 	for (int i = 0; i < n && !top->int1; i++) tick();
 	return top->int1;
 }
+// The IPL's SCSI boot first tests its own ID ($ED0070 & 7): a Select with only the
+// initiator's bit in TEMP, tried twice, each ending in Time Out, so the call gives -1.
+// Try it at a few CPU speeds (the Time Out lands at other points of the driver's
+// INTS / SSTS loop), then check at register level that SPC Busy and SEL stay on
+// over a Time Out until it is cleared, as the driver expects.
+static void own_id_select() {
+	printf("== Select of the SPC's own ID\n");
+	mem[0xed0070] = 0x07;
+	uint32_t r = call(S_RESET, 0, 0, 0, 0, 0);
+	CHECK(r != 0xdeadbeef, "_S_RESET returned");
+	double tpc0 = tpc;
+	int bad = 0;
+	for (int k = 0; k < 12; k++) {
+		tpc = 1.6 + 0.037 * k;
+		r = call(S_TESTUNIT, 0, 0, 7, 0, 0);
+		if (r != 0xffffffff) { bad++; printf("  CPU at %.3f clocks a cycle: %08x\n", tpc, r); }
+	}
+	tpc = tpc0;
+	CHECK(bad == 0, "_S_TESTUNIT own ID 7: %d of 12 did not end in Time Out", bad);
+
+	spc_io(11, true, 0x80);								// TEMP: the SPC's own bit only
+	spc_io(12, true, 0x00); spc_io(13, true, 0x02); spc_io(14, true, 0x00);	// 2 x 512 SPC clocks
+	spc_io(4, true, 0xff);
+	spc_io(2, true, 0x20);								// Select
+	CHECK(spc_io(6, false, 0) & 0x20, "Select running: SPC Busy");
+	int n = 0;
+	while (!(spc_io(4, false, 0) & 0x04) && n < 100000) n++;
+	CHECK(n < 100000, "Select of nobody: Time Out");
+	CHECK(spc_io(6, false, 0) & 0x20, "Time Out pending: SPC Busy still on");
+	CHECK(spc_io(5, false, 0) & 0x10, "Time Out pending: SEL still on");
+	spc_io(4, true, 0x04);								// clear it, counter at 0: SEL goes
+	CHECK(!(spc_io(6, false, 0) & 0x20), "Time Out cleared: SPC Busy off");
+	CHECK(!(spc_io(5, false, 0) & 0x10), "Time Out cleared: SEL off");
+	CHECK(spc_io(4, false, 0) == 0, "Time Out cleared: INTS 0");
+}
+
 static void int_reedge() {
 	printf("== SPC interrupts with SCTL IE\n");
 	spc_io(4, true, 0xff);
@@ -502,6 +538,7 @@ int main(int argc, char **argv) {
 	run_mode(0x87, "DMA, block chunks");
 	run_mode(0x27, "DMA burst, REQ1 from the SPC");
 	run_mode(0x17, "program transfer");
+	own_id_select();
 	int_reedge();
 
 	CHECK(dreg_timeouts == 0, "%d DREG waits ran out", dreg_timeouts);

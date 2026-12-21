@@ -175,6 +175,20 @@ end X68K_top;
 
 architecture rtl of X68K_top is
 
+-- SRAM power-on contents. X68030: blank, so that IPL 1.3 writes its own
+-- X68030 defaults at the first reset (4 MB, STD boot, ROM boot $FC0000 =>
+-- SCSI ID 0) and then the SCSI settings ($ED0070 = 7: the SPC is ID 7).
+-- The X68000 default holds $ED006F = 'V' with $ED0070 = 0, which leaves
+-- the SPC on ID 0 (so a disk on ID 0 is never selected) and points the ROM
+-- boot at $FE4FFC.
+function sram_init_file(cpu : integer) return string is
+begin
+	if cpu /= 0 then
+		return "UNUSED";
+	end if;
+	return "rtl/diskemu/sramdefault.hex";
+end function;
+
 constant brsize		:integer	:=7;
 -- Raster-copy operates in fixed 256-byte chunks. Keep its geometry
 -- independent from the SDRAM CPU/cache row size.
@@ -511,6 +525,10 @@ signal	inj_rom_q		:std_logic_vector(17 downto 0);
 signal	sxsi_inj_d		:std_logic := '0';
 
 component sramram
+	GENERIC
+	(
+		INIT_FILE		: STRING := "rtl/diskemu/sramdefault.hex"
+	);
 	PORT
 	(
 		address_a		: IN STD_LOGIC_VECTOR (12 DOWNTO 0);
@@ -5384,7 +5402,7 @@ begin
 	sh_ram_data_b    <= xdf_sram_ram_data_b when disk_mode='1' else d88_sram_ram_data_b;
 	sh_ram_wren_b    <= xdf_sram_ram_wren_b when disk_mode='1' else d88_sram_ram_wren_b;
 
-	sram_shared	:sramram port map(
+	sram_shared	:sramram generic map(INIT_FILE => sram_init_file(CPU030)) port map(
 		address_a	=>sh_ram_addr_a,
 		address_b	=>sh_ram_addr_b,
 		byteena_a	=>sh_ram_byteena_a,
