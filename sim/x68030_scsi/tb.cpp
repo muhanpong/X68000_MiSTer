@@ -7,7 +7,8 @@
 // serves through diskemu's MiSTer image interface.  Around the CPU it models
 // what the ROM's SCSI code touches: RAM, the SRAM SCSI settings, MFP Timer C
 // (the ROM's 50 us wait counter), DMAC channel 1 and _B_INTVCS.  Every other
-// I/O access is reported.
+// I/O access is reported.  Last, the SPC's interrupt with SCTL IE set (which
+// the IPL does not use) is checked on the RTL alone.
 //
 // Time: clk is the core's 40 MHz sysclk; the CPU runs 1.6 clocks per cycle
 // (25 MHz).  The SPC's selection timer (TICK) and Timer C (TCDR_DIV) are
@@ -35,9 +36,10 @@ extern "C" {
 static Vscsi_top *top;
 static uint64_t ticks;
 static int fails, checks;
-static bool verbose;
+static bool verbose, stopfail;
 
-#define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
+#define CHECK(c, ...) do { checks++; if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); \
+	if (stopfail) exit(1); } } while (0)
 
 // ---------------------------------------------------------------- memory
 static uint8_t mem[1 << 24];
@@ -279,7 +281,7 @@ static int int_ack(int level) {
 // ---------------------------------------------------------------- calls
 static double tpc = 1.6;	// clocks per CPU cycle
 static uint32_t call(uint32_t d1, uint32_t d2, uint32_t d3, uint32_t d4, uint32_t d5, uint32_t a1,
-		uint64_t limit = 40000000) {
+		uint64_t limit = 4000000) {	// the longest call here takes about 330,000
 	uint32_t sp = 0x80000 - 4;
 	wmem32(sp, MAGIC);
 	m68k_set_reg(M68K_REG_SP, sp);
@@ -408,14 +410,63 @@ static void run_mode(uint8_t mode, const char *name) {
 		dma_bytes - db0, spc_ints - si0, (unsigned long long)ticks);
 }
 
+// The SPC with SCTL IE set, as an interrupt-driven driver runs it (the IPL
+// enables only Reset Condition), on the RTL alone.  Reset Condition raises
+// level 1; after the acknowledge, a selection Time Out joins it while the line
+// is still high (no new edge for INTcont's edge latch).  Clearing Reset
+// Condition alone must raise level 1 again for the Time Out.
+static int ack1() {
+	int v = top->vect1;
+	top->iack1 = 1; top->ivack1 = v;
+	ticks_n(4);
+	top->iack1 = 0;
+	ticks_n(16);
+	return v;
+}
+static bool wait_int1(int n) {
+	for (int i = 0; i < n && !top->int1; i++) tick();
+	return top->int1;
+}
+static void int_reedge() {
+	printf("== SPC interrupts with SCTL IE\n");
+	spc_io(4, true, 0xff);
+	spc_io(1, true, 0x01);					// SCTL: IE
+	ticks_n(16);
+	CHECK(!top->int1, "IE: level 1 with INTS clear");
+	spc_io(2, true, 0x10);					// SCMD: RST, Reset Condition
+	CHECK(wait_int1(64), "IE: Reset Condition does not raise level 1");
+	int v = ack1();
+	CHECK(v == 0x6c, "IE: vector %02x", v);
+	spc_io(2, true, 0x00);
+	ticks_n(64);
+	CHECK(!top->int1, "IE: level 1 again without a new interrupt");
+	spc_io(11, true, 0x82);					// TEMP: ID 1 (no target) and ID 7
+	spc_io(12, true, 0); spc_io(13, true, 1); spc_io(14, true, 0);	// TC: one unit
+	spc_io(2, true, 0x20);					// Select
+	uint8_t ints = 0;
+	for (int i = 0; i < 2000 && !((ints = spc_io(4, false, 0)) & 0x04); i++) ticks_n(8);
+	CHECK(ints == 0x05, "IE: INTS %02x, want Reset Condition and Time Out", ints);
+	CHECK(!top->int1, "IE: level 1 for a bit set while the line was high");
+	spc_io(4, true, 0x01);					// clear Reset Condition only
+	CHECK(wait_int1(64), "IE: Time Out still set after the INTS write does not raise level 1");
+	ack1();
+	spc_io(4, true, 0xff);					// Time Out cleared with TC 0: SEL goes
+	ticks_n(64);
+	ints = spc_io(4, false, 0);
+	CHECK(!top->int1 && ints == 0 && !(spc_io(5, false, 0) & 0x10), "IE: not all clear (INTS %02x)", ints);
+	spc_io(1, true, 0x10);					// SCTL as the IPL leaves it
+}
+
 int main(int argc, char **argv) {
 	Verilated::commandArgs(argc, argv);
+	setvbuf(stdout, NULL, _IOLBF, 0);
 	const char *rom = getenv("IPLROM30");
 	for (int i = 1; i < argc; i++) {
 		if (!strcmp(argv[i], "-v")) verbose = true;
+		else if (!strcmp(argv[i], "-x")) stopfail = true;
 		else if (argv[i][0] != '+') rom = argv[i];
 	}
-	if (!rom) { fprintf(stderr, "usage: Vscsi_top [-v] IPLROM30.DAT (or IPLROM30=...)\n"); return 2; }
+	if (!rom) { fprintf(stderr, "usage: Vscsi_top [-v] [-x] IPLROM30.DAT (or IPLROM30=...)\n-v: details, -x: stop at the first failure\n"); return 2; }
 	FILE *f = fopen(rom, "rb");
 	if (!f) { perror(rom); return 2; }
 	size_t n = fread(mem + 0xfe0000, 1, 0x20000, f);
@@ -451,6 +502,7 @@ int main(int argc, char **argv) {
 	run_mode(0x87, "DMA, block chunks");
 	run_mode(0x27, "DMA burst, REQ1 from the SPC");
 	run_mode(0x17, "program transfer");
+	int_reedge();
 
 	CHECK(dreg_timeouts == 0, "%d DREG waits ran out", dreg_timeouts);
 	CHECK(unexpected.empty(), "%zu unexpected I/O addresses", unexpected.size());
