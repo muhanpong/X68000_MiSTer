@@ -4761,11 +4761,11 @@ begin
 
 	opm_doe <= b_rd and not opm_csn;
 
-	-- Only the selected OPM receives bus transactions.  X68030: both take them,
-	-- so the chip can be changed while music plays (the other one has its
-	-- voices too); the status, timers and CT outputs come from the selected one.
-	jt51_csn   <= opm_csn when opm_sel='0' or CPU030/=0 else '1';
-	ikaopm_csn <= opm_csn when opm_sel='1' or CPU030/=0 else '1';
+	-- Both OPM cores take every bus transaction, so the chip can be changed while
+	-- music plays (the other one has its voices too); the status, timers, CT
+	-- outputs and sound come from the selected one.
+	jt51_csn   <= opm_csn;
+	ikaopm_csn <= opm_csn;
 
 	FM:jt51 port map(
 		rst      => not srstn,
@@ -4896,11 +4896,12 @@ begin
 		if(srstn='0')then
 			opm_wstate<=0;
 		elsif(sndclk' event and sndclk='1')then
-			-- X68030: every access waits.  Its program fetches do not go over this
-			-- bus, so the address stays on the OPM between two accesses and
-			-- opm_csn alone never ends the first one: later writes were one sys_ce
-			-- long and could fall between two opm_ce, unseen by the busy flag.
-			if(CPU030/=0 and (opm_csn='1' or (b_wrn(0)='1' and b_rdn='1')))then
+			-- Every access waits: re-armed whenever the strobes are off.  opm_csn
+			-- alone does not end an access when the next one is to the OPM as well
+			-- (MOVEP; any two on the X68030, whose program fetches are not on this
+			-- bus), and a write without the wait is one sys_ce long: it could fall
+			-- between two opm_ce, unseen by the busy flag.
+			if(opm_csn='1' or (b_wrn(0)='1' and b_rdn='1'))then
 				opm_wstate<=0;
 			elsif(opm_ce(0) = '1')then
 			case opm_wstate is
