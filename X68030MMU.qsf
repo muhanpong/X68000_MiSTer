@@ -1,6 +1,6 @@
 # X68030MMU: the X68030 build with the MC68030's MMU, for NetBSD/x68k (a real
 # X68030 has an MC68EC030, which has none). X68030.qsf plus what differs.
-source X68030.qsf
+source rtl/x68030/x68030mmu.tcl
 
 # X68000.sv: the MMU in the AP68030, and disks that answer for LUN 0 only
 set_global_assignment -name VERILOG_MACRO "X68030_MMU=1"
