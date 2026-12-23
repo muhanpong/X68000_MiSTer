@@ -91,6 +91,7 @@ signal	message		:std_logic_vector(7 downto 0);
 signal	lbab		:std_logic_vector(31 downto 0);
 signal	max_lba		:std_logic_vector(31 downto 0);
 signal	dlen		:std_logic_vector(8 downto 0);
+signal	lun			:std_logic_vector(2 downto 0);	-- LUN0_ONLY: the command's LUN
 begin
 
 	bytemax <= "111111111" when mode_scsi='1' else "011111111";
@@ -364,6 +365,7 @@ begin
 							sectcount(7 downto 0)<=cdb(8);
 						end if;
 
+						if(LUN0_ONLY/=0)then lun<=cdb(1)(7 downto 5); end if;
 						if(LUN0_ONLY/=0 and cdb(1)(7 downto 5)/="000" and cdb(0)/=x"03" and cdb(0)/=x"12")then
 							status<=x"02";
 							state<=st_status;
@@ -460,7 +462,7 @@ begin
 							case command is
 							when x"03" =>
 								ODAT<=(others=>'0');
-								if(LUN0_ONLY/=0 and mode_scsi='1' and unit/="000")then
+								if(LUN0_ONLY/=0 and mode_scsi='1' and lun/="000")then
 									case (conv_integer(dlen - bytecount)) is
 									when 0  => ODAT<=x"70";
 									when 2  => ODAT<=x"05";
@@ -475,7 +477,7 @@ begin
 								case (conv_integer(dlen - bytecount)) is
 								when 0 =>
 									ODAT<=x"00";
-									if(LUN0_ONLY/=0 and unit/="000")then ODAT<=x"7f"; end if;
+									if(LUN0_ONLY/=0 and lun/="000")then ODAT<=x"7f"; end if;
 								when 1 => ODAT<=x"00";
 								when 2 => ODAT<=x"01";
 								when 3 => ODAT<=x"01";
