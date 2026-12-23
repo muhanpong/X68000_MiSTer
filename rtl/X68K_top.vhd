@@ -3593,7 +3593,7 @@ begin
 	);
 
 	TVRAM_DDR_I : tvram_ddr generic map(
-		DOUT_REG          => CPU030
+		DOUT_REG          => 1
 	) port map(
 		rclk              => ramclk,
 		vclk              => vidclk,

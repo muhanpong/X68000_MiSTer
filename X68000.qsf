@@ -58,7 +58,7 @@ set_global_assignment -name SEED 11
 #do not enable DEBUG_NOHDMI in release!
 #set_global_assignment -name VERILOG_MACRO "MISTER_DEBUG_NOHDMI=1"
 
-source sys/sys.tcl
+source rtl/x68030/sys030.tcl
 source sys/sys_analog.tcl
 source files.qip
 set_global_assignment -name PRE_FLOW_SCRIPT_FILE "quartus_sh:sys/build_id.tcl"
@@ -213,7 +213,7 @@ set_global_assignment -name DEVICE_FILTER_SPEED_GRADE 7
 set_global_assignment -name DEVICE 5CSEBA6U23I7
 set_global_assignment -name FAMILY "Cyclone V"
 set_global_assignment -name CDF_FILE jtag.cdf
-set_global_assignment -name QIP_FILE sys/sys.qip
+set_global_assignment -name QIP_FILE rtl/x68030/sys030.qip
 set_global_assignment -name QIP_FILE rtl/FX68K/fx68k.qip
 set_global_assignment -name QIP_FILE rtl/cycV/cycv.qip
 set_global_assignment -name QIP_FILE rtl/DMAC/dmac.qip

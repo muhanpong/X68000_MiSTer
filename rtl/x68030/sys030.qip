@@ -1,5 +1,5 @@
-# X68030 build: sys/sys.qip with ascal_030.vhd (see its head) in place of
-# sys/ascal.vhd. X68030.qsf reads sys/sys.tcl through sys030.tcl, which points
+# All the builds: sys/sys.qip with ascal_030.vhd (see its head) in place of
+# sys/ascal.vhd. X68030.qsf and X68000.qsf read sys/sys.tcl through sys030.tcl, which points
 # it here. After a framework update, bring this list and ascal_030.vhd up to
 # date with sys/sys.qip and sys/ascal.vhd and run sim/ascal/run.sh.
 set_global_assignment -name QIP_FILE           [join [list $::quartus(qip_path) ../../sys/ pll_q [regexp -inline {[0-9]+} $quartus(version)] .qip] {}]

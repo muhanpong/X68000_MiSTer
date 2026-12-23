@@ -1,5 +1,5 @@
 #!/bin/sh
-# rtl/memory/tvram_ddr.sv with DOUT_REG 0 (X68000 build) and 1 (X68030 build:
+# rtl/memory/tvram_ddr.sv with DOUT_REG 0 (upstream) and 1 (all the builds:
 # DDR read data through a falling- and a rising-edge register) against a
 # reference memory and a DDR model with random waitrequest, latency and beat
 # gaps; then DOUT_REG 1 with X68030_NIC (X68030MMU build), the network card's

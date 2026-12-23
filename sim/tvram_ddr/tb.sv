@@ -1,4 +1,4 @@
-// tvram_ddr against a reference memory, with DOUT_REG 0 (X68000) or 1
+// tvram_ddr against a reference memory, with DOUT_REG 0 (upstream) or 1
 // (X68030: DDR read data through one register). A DDR model with random
 // waitrequest, read latency and gaps between beats answers the module's
 // requests. CPU reads, writes, read-modify-writes, plane copies and video

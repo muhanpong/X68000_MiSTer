@@ -1,6 +1,6 @@
 module tvram_ddr #(
 	// 1: DDRAM_DOUT and DDRAM_DOUT_READY pass through registers before use
-	// (X68030 build): a falling-edge one, then a rising-edge one. The HPS read
+	// (all the builds now): a falling-edge one, then a rising-edge one. The HPS read
 	// data then reaches the MLAB write ports from a fabric register, not
 	// straight from the f2sdram port, whose hold margin into the MLABs is a
 	// few ps. Everything that depends on read data sees it one clock later.
