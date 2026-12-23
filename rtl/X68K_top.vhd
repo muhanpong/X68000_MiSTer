@@ -2092,7 +2092,8 @@ end component;
 component vidcont
 generic(
 	arange			:integer	:=22;
-	ref_compositor	:boolean	:=false
+	ref_compositor	:boolean	:=false;
+	spr_y_reg	:integer	:=0
 	);
 port(
 	t_base	:in std_logic_vector(arange-1 downto 0);
@@ -4043,7 +4044,8 @@ begin
 
 	vc	:vidcont generic map(
 		arange => RAMAWIDTH-1,
-		ref_compositor => true
+		ref_compositor => true,
+		spr_y_reg => CPU030	-- X68030: the sprite line offset from a register
 	) port map(
 		t_base	=>"011100000000000000000000",
 		g_base	=>"011101000000000000000000",

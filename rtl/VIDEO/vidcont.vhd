@@ -6,7 +6,9 @@ USE IEEE.numeric_std.ALL;
 entity vidcont is
 generic(
 	arange			:integer	:=22;
-	ref_compositor	:boolean	:=false
+	ref_compositor	:boolean	:=false;
+	-- 1: the sprite layer's line offset comes from a register (see spr_y_adj_u)
+	spr_y_reg	:integer	:=0
 	);
 port(
 	t_base	:in std_logic_vector(arange-1 downto 0);
@@ -407,6 +409,7 @@ signal gt_ref     :std_logic;
 
 signal spr_x_adj_u  :unsigned(9 downto 0);
 signal spr_y_adj_u  :unsigned(9 downto 0);
+signal spr_y_adj_c  :unsigned(9 downto 0);
 
 signal double_scan  :std_logic;
 signal sprite_double :std_logic;
@@ -509,7 +512,25 @@ begin
 	vvbgn_mod_u <= (resize(unsigned(vvbgn), 10) srl 1) when double_scan='1' else resize(unsigned(vvbgn), 10);
 	bg_vstart_u  <= (resize(unsigned(sp_vdisp), 10) srl 1) when double_scan='1' else
 	                resize(unsigned(sp_vdisp), 10);
-	spr_y_adj_u  <= vvbgn_mod_u - bg_vstart_u;
+	spr_y_adj_c  <= vvbgn_mod_u - bg_vstart_u;
+
+	-- With spr_y_reg the offset is a clock late. sprregs changes sp_vdisp only
+	-- at hcomp, the edge that also starts spritec's line, and spritec does not
+	-- use the line number at the next edge: its sprite search compares from the
+	-- second edge on, and the background's read at the first edge is for the
+	-- previous line's last column (511), which this line writes again at its end.
+	spr_y_direct : if spr_y_reg=0 generate
+		spr_y_adj_u <= spr_y_adj_c;
+	end generate;
+	spr_y_late : if spr_y_reg/=0 generate
+		process(vidclk)begin
+			if rising_edge(vidclk) then
+				if(vid_ce = '1')then
+					spr_y_adj_u <= spr_y_adj_c;
+				end if;
+			end if;
+		end process;
+	end generate;
 
 	thaddr_offset<=t_hoffset_lat+haddrmod;
 	tvaddr_offset<=t_voffset_lat+vaddrmod;
