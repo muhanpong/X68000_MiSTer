@@ -39,6 +39,18 @@ module tvram_ddr #(
 	output logic [15:0] t1_rdat2,
 	output logic [15:0] t1_rdat3,
 
+	// another client of the DDR port, served when the video, the copies and
+	// the CPU want nothing (X68030_NIC: x68030_nic; without it, not there):
+	// single words, nic_rd or nic_we held until nic_done, which stays up
+	// until both are down. From sysclk, whose edges are rclk edges.
+	input  logic [28:0] nic_addr,
+	input  logic        nic_rd,
+	input  logic        nic_we,
+	input  logic [63:0] nic_din,
+	input  logic [7:0]  nic_be,
+	output logic [63:0] nic_dout,
+	output logic        nic_done,
+
 	output logic        DDRAM_CLK,
 	output logic [7:0]  DDRAM_BURSTCNT,
 	output logic [28:0] DDRAM_ADDR,
@@ -67,6 +79,11 @@ module tvram_ddr #(
 		S_CPY_RD_CMD,
 		S_CPY_RD_DATA,
 		S_CPY_WR_CMD
+`ifdef X68030_NIC
+		, S_NIC_RD_CMD,
+		S_NIC_RD_DATA,
+		S_NIC_WR_CMD
+`endif
 	} state_t;
 
 	state_t state = S_RESET;
@@ -183,6 +200,10 @@ module tvram_ddr #(
 	endfunction
 
 	assign DDRAM_CLK = rclk;
+`ifndef X68030_NIC
+	assign nic_dout = 64'd0;
+	assign nic_done = 1'b0;
+`endif
 
 	always_ff @(posedge rclk) begin
 		rst_s0 <= rst_n;
@@ -203,7 +224,13 @@ module tvram_ddr #(
 			cpy_seen       <= 1'b0;
 			cpy_pending    <= 1'b0;
 			cpy_ack        <= 1'b0;
+`ifdef X68030_NIC
+			nic_done       <= 1'b0;
+`endif
 		end else begin
+`ifdef X68030_NIC
+			if (!nic_rd && !nic_we) nic_done <= 1'b0;
+`endif
 			if (!cpy_req)
 				cpy_seen <= 1'b0;
 			else if (!cpy_seen) begin
@@ -295,7 +322,43 @@ module tvram_ddr #(
 					if (t0_valid && t0_tag[9:0] == cpu_addr[17:8]) t0_valid <= 1'b0;
 					if (t1_valid && t1_tag[9:0] == cpu_addr[17:8]) t1_valid <= 1'b0;
 				end
+`ifdef X68030_NIC
+				else if (!nic_done && (nic_rd || nic_we)) begin
+					DDRAM_ADDR     <= nic_addr;
+					DDRAM_BURSTCNT <= 8'd1;
+					DDRAM_DIN      <= nic_din;
+					DDRAM_BE       <= nic_rd ? 8'hff : nic_be;
+					DDRAM_RD       <= nic_rd;
+					DDRAM_WE       <= !nic_rd;
+					state           <= nic_rd ? S_NIC_RD_CMD : S_NIC_WR_CMD;
+				end
+`endif
 			end
+
+`ifdef X68030_NIC
+			S_NIC_RD_CMD: begin
+				if (!DDRAM_BUSY) begin
+					DDRAM_RD <= 1'b0;
+					state    <= S_NIC_RD_DATA;
+				end
+			end
+
+			S_NIC_RD_DATA: begin
+				if (dout_ready) begin
+					nic_dout <= dout;
+					nic_done <= 1'b1;
+					state    <= S_IDLE;
+				end
+			end
+
+			S_NIC_WR_CMD: begin
+				if (!DDRAM_BUSY) begin
+					DDRAM_WE <= 1'b0;
+					nic_done <= 1'b1;
+					state    <= S_IDLE;
+				end
+			end
+`endif
 
 			S_VID_CMD: begin
 				if (!DDRAM_BUSY) begin

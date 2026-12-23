@@ -6,3 +6,7 @@ source rtl/x68030/x68030mmu.tcl
 set_global_assignment -name VERILOG_MACRO "X68030_MMU=1"
 
 set_global_assignment -name SEED 3
+
+# the Nereid's Ethernet through MiSTer NetBridge (X68000.sv, X68K_top, tvram_ddr)
+set_global_assignment -name VERILOG_MACRO "X68030_NIC=1"
+set_global_assignment -name QIP_FILE rtl/x68030/x68030_nic.qip

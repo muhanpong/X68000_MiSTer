@@ -13,7 +13,8 @@ generic(
 	DACFREQ		:integer	:=16000;		--Audio DAC freq
 	USE_XDF		:integer	:=2;			--dual: both D88 and XDF/DIM disk emulators
 	CPU030		:integer	:=0;			--1: X68030 (AP68030 in place of fx68k)
-	MMU030		:integer	:=0				--1: X68030 with the MC68030's MMU, for NetBSD (needs CPU030)
+	MMU030		:integer	:=0;			--1: X68030 with the MC68030's MMU, for NetBSD (needs CPU030)
+	NIC030		:integer	:=0				--1: the Nereid's Ethernet (needs MMU030 and the macro X68030_NIC)
 );
 port(
 	ramclk	:in std_logic;
@@ -128,6 +129,7 @@ port(
 	pMidi_in		:in std_logic;
 	pMidi_out	:out std_logic;
 	pMidi_en		:in std_logic := '1';
+	nic_en		:in std_logic := '0';	--NIC030: the network card is in
 
 	pVideoClk	:out std_logic;
 	pVideoR		:out std_logic_vector(7 downto 0);
@@ -230,6 +232,15 @@ signal	mpu_ipl			:std_logic_vector(2 downto 0);
 signal	mpu_dtack		:std_logic;
 signal	mpu_berr_n		:std_logic;
 signal	fpu_absent_cs	:std_logic;
+-- the network card (NIC030)
+signal	nic_cs		:std_logic;
+signal	nic_irq		:std_logic;
+signal	iowait_nic	:std_logic;
+signal	dbus_nic	:std_logic_vector(15 downto 0);
+signal	nic_maddr	:std_logic_vector(28 downto 0);
+signal	nic_mrd,nic_mwe,nic_mdone	:std_logic;
+signal	nic_mdin,nic_mdout	:std_logic_vector(63 downto 0);
+signal	nic_mbe		:std_logic_vector(7 downto 0);
 signal	mpu_as			:std_logic;
 signal	mpu_udsn			:std_logic;
 signal	mpu_ldsn			:std_logic;
@@ -301,6 +312,7 @@ signal	IACK3	:std_logic;
 signal	IVECT3	:std_logic_vector(7 downto 0);
 signal	INT2	:std_logic;
 signal	IVECT2	:std_logic_vector(7 downto 0);
+signal	int2_edge	:std_logic;
 signal	INT1	:std_logic;
 signal	IACK1	:std_logic;
 signal	IVECT1	:std_logic_vector(7 downto 0);
@@ -1215,6 +1227,27 @@ port(
 );
 end component;
 
+-- rtl/x68030/x68030_nic.sv, only in the build with X68030_NIC
+component x68030_nic
+port(
+	clk,ce,rstn,enable :in std_logic;
+	cs :in std_logic;
+	addr :in std_logic_vector(5 downto 1);
+	rd :in std_logic;
+	wr :in std_logic_vector(1 downto 0);
+	uds,lds :in std_logic;
+	wdat :in std_logic_vector(15 downto 0);
+	rdat :out std_logic_vector(15 downto 0);
+	doe,iowait,irq :out std_logic;
+	m_addr :out std_logic_vector(28 downto 0);
+	m_rd,m_we :out std_logic;
+	m_din :out std_logic_vector(63 downto 0);
+	m_be :out std_logic_vector(7 downto 0);
+	m_dout :in std_logic_vector(63 downto 0);
+	m_done :in std_logic
+);
+end component;
+
 component tvram_ddr
 generic(
 	DOUT_REG          : integer := 0
@@ -1249,6 +1282,13 @@ port(
 	t1_rdat1          : out std_logic_vector(15 downto 0);
 	t1_rdat2          : out std_logic_vector(15 downto 0);
 	t1_rdat3          : out std_logic_vector(15 downto 0);
+	nic_addr          : in  std_logic_vector(28 downto 0);
+	nic_rd            : in  std_logic;
+	nic_we            : in  std_logic;
+	nic_din           : in  std_logic_vector(63 downto 0);
+	nic_be            : in  std_logic_vector(7 downto 0);
+	nic_dout          : out std_logic_vector(63 downto 0);
+	nic_done          : out std_logic;
 	DDRAM_CLK         : out std_logic;
 	DDRAM_BURSTCNT    : out std_logic_vector(7 downto 0);
 	DDRAM_ADDR        : out std_logic_vector(28 downto 0);
@@ -3161,7 +3201,7 @@ begin
 		int2	=>INT2,
 		vect2	=>IVECT2,
 		iack2	=>open,
-		e_ln2	=>'1',
+		e_ln2	=>int2_edge,
 		
 		int1	=>INT1m,
 		vect1	=>IVECT1m,
@@ -3270,7 +3310,7 @@ begin
 			x"00" & contc_rdat when contc_doe='1' else
 			x"ff" & sysp_rdat	when sysp_doe='1' else
 			x"00" & midi_odat	when midi_doe='1' else
-			(others=>'0');
+			dbus_nic;
 
 	-- Write data. In the X68030 build it leaves out the RAM read data
 	-- (m_odat), which is on the bus only while it reads RAM (m_doe, R/W high):
@@ -3296,7 +3336,7 @@ begin
 	b_lds<=not b_ldsn;
 	--b_uds<=not b_udsn;
 	
-	iowait<=iowait_rcpy or iowait_sasi or iowait_opm or iowait_spc;
+	iowait<=iowait_rcpy or iowait_sasi or iowait_opm or iowait_spc or iowait_nic;
 	-- process(sysclk, sys_ce)begin
 	-- 	if(sysclk' event and sysclk='1' and sys_ce = '1') then
 	-- 		dwait<=pDip(3);
@@ -3584,6 +3624,13 @@ begin
 		t1_rdat1          => t1_rdat1,
 		t1_rdat2          => t1_rdat2,
 		t1_rdat3          => t1_rdat3,
+		nic_addr          => nic_maddr,
+		nic_rd            => nic_mrd,
+		nic_we            => nic_mwe,
+		nic_din           => nic_mdin,
+		nic_be            => nic_mbe,
+		nic_dout          => nic_mdout,
+		nic_done          => nic_mdone,
 		DDRAM_CLK         => DDRAM_CLK,
 		DDRAM_BURSTCNT    => DDRAM_BURSTCNT,
 		DDRAM_ADDR        => DDRAM_ADDR,
@@ -5009,9 +5056,42 @@ begin
 		rstn		=>'1'
 	);
 
-	INT2<='0';
+	INT2<=nic_irq;
 	INT4<=midi_int and pMidi_en;
-	IVECT2<=(others=>'0');
+	GNONIC: if NIC030 = 0 generate
+		IVECT2<=(others=>'0');
+		int2_edge<='1';
+		nic_cs<='0';
+		nic_irq<='0';
+		iowait_nic<='0';
+		dbus_nic<=(others=>'0');
+		nic_maddr<=(others=>'0');
+		nic_mrd<='0';
+		nic_mwe<='0';
+		nic_mdin<=(others=>'0');
+		nic_mbe<=(others=>'0');
+	end generate;
+	-- the Nereid's Ethernet controller: $ECE300-$ECE33F, vector $F9, here on level 2,
+	-- which has no other source (level sensitive: the line stays up while the
+	-- NE2000 has an enabled interrupt pending)
+	GNIC: if NIC030 /= 0 generate
+	signal nic_odat :std_logic_vector(15 downto 0);
+	signal nic_doe :std_logic;
+	signal nic_uds,nic_lds :std_logic;
+	begin
+		IVECT2<=x"f9";
+		int2_edge<='0';
+		nic_cs<='1' when nic_en='1' and abus(23 downto 6)=(x"ece3" & "00") else '0';
+		nic_uds<=not b_udsn;
+		nic_lds<=not b_ldsn;
+		NIC :x68030_nic port map(
+			clk=>sysclk, ce=>sys_ce, rstn=>srstn, enable=>nic_en,
+			cs=>nic_cs, addr=>abus(5 downto 1), rd=>b_rd, wr=>b_wr, uds=>nic_uds, lds=>nic_lds, wdat=>dbus,
+			rdat=>nic_odat, doe=>nic_doe, iowait=>iowait_nic, irq=>nic_irq,
+			m_addr=>nic_maddr, m_rd=>nic_mrd, m_we=>nic_mwe, m_din=>nic_mdin, m_be=>nic_mbe, m_dout=>nic_mdout, m_done=>nic_mdone
+		);
+		dbus_nic<=nic_odat when nic_doe='1' else (others=>'0');
+	end generate;
 	IVECT4<=midi_ivect;
 
 	INT7<=not pPsw(1);
@@ -5029,11 +5109,11 @@ begin
 	end generate;
 	-- MMU build: no card is in the expansion areas $EA, $EC, $EE and $EF, so they
 	-- are bus errors as on the real bus (NetBSD finds its devices that way), but for
-	-- the MIDI board (above) and the supervisor area registers at $EAFF80
+	-- the MIDI board (above), the network card and the supervisor area registers at $EAFF80
 	GBERRX: if MMU030 /= 0 generate
 	signal exp_absent_cs :std_logic;
 	begin
-	exp_absent_cs <= '1' when abus(23 downto 16)=x"ec" or abus(23 downto 17)=(x"e" & "111") or
+	exp_absent_cs <= '1' when (abus(23 downto 16)=x"ec" and nic_cs='0') or abus(23 downto 17)=(x"e" & "111") or
 	                          (abus(23 downto 16)=x"ea" and midi_cs='0' and abus(15 downto 4)/=x"ff8") else '0';
 	mpu_berr_n <= '0' when b_as='0' and dma_bconte='0' and
 	                       ((midi_cs='1' and pMidi_en='0') or

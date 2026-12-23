@@ -2,7 +2,9 @@
 // (X68030: DDR read data through one register). A DDR model with random
 // waitrequest, read latency and gaps between beats answers the module's
 // requests. CPU reads, writes, read-modify-writes, plane copies and video
-// line fills run in random order; every CPU read and every word of a filled
+// line fills run in random order (with X68030_NIC defined, the network card's
+// client reads and writes its own area at the same time, from a 40 MHz clock,
+// and is checked too); every CPU read and every word of a filled
 // video line is checked against the reference. While a video line is held,
 // CPU writes and copies into it must invalidate it and the refill must bring
 // the new data.
@@ -56,6 +58,11 @@ module tb;
 	logic        DDRAM_DOUT_READY = 0;
 	logic        DDRAM_BUSY = 1;
 
+	logic [28:0] nic_addr = 0;
+	logic        nic_rd = 0, nic_we = 0, nic_done;
+	logic [63:0] nic_din = 0, nic_dout;
+	logic [7:0]  nic_be = 0;
+
 	tvram_ddr #(.DOUT_REG(DOUT_REG)) dut (
 		.rclk(rclk), .vclk(vclk), .ram_ce(1'b1), .rst_n(rst_n),
 		.cpu_addr(cpu_addr), .cpu_wdat(cpu_wdat), .cpu_rd(cpu_rd), .cpu_wr(cpu_wr),
@@ -63,6 +70,7 @@ module tb;
 		.cpy_src(cpy_src), .cpy_dst(cpy_dst), .cpy_plane(cpy_plane), .cpy_req(cpy_req), .cpy_ack(cpy_ack),
 		.t0_addr(t0_addr), .t0_rd(t0_rd), .t0_rdat0(t0_rdat0), .t0_rdat1(t0_rdat1), .t0_rdat2(t0_rdat2), .t0_rdat3(t0_rdat3),
 		.t1_addr(t1_addr), .t1_rd(t1_rd), .t1_rdat0(t1_rdat0), .t1_rdat1(t1_rdat1), .t1_rdat2(t1_rdat2), .t1_rdat3(t1_rdat3),
+		.nic_addr(nic_addr), .nic_rd(nic_rd), .nic_we(nic_we), .nic_din(nic_din), .nic_be(nic_be), .nic_dout(nic_dout), .nic_done(nic_done),
 		.DDRAM_CLK(DDRAM_CLK), .DDRAM_BURSTCNT(DDRAM_BURSTCNT), .DDRAM_ADDR(DDRAM_ADDR), .DDRAM_DIN(DDRAM_DIN),
 		.DDRAM_BE(DDRAM_BE), .DDRAM_RD(DDRAM_RD), .DDRAM_WE(DDRAM_WE), .DDRAM_DOUT(DDRAM_DOUT),
 		.DDRAM_DOUT_READY(DDRAM_DOUT_READY), .DDRAM_BUSY(DDRAM_BUSY));
@@ -97,6 +105,11 @@ module tb;
 	// one read burst outstanding at a time (the module never issues more)
 	int unsigned rd_left = 0, rd_wait = 0;
 	logic [15:0] rd_ptr;
+	logic        rd_nic = 0;
+	logic [63:0] nicm [0:2047];      // the network card's shared area
+	function automatic logic is_nic(logic [28:0] a);
+		return a[28:11] == 18'(29'h7FE0000 >> 11);
+	endfunction
 	int unsigned n_bursts = 0, n_writes = 0, errors = 0;
 	always_ff @(posedge rclk) begin
 		logic [63:0] v;
@@ -105,14 +118,15 @@ module tb;
 		DDRAM_BUSY <= (v[3:0] < 4);                    // 25 % waitrequest
 		if (DDRAM_RD && !DDRAM_BUSY) begin
 			if (rd_left != 0) begin $display("ERROR read while a burst is outstanding"); errors++; end
-			if (DDRAM_ADDR[28:16] != 13'h0600) begin $display("ERROR address %h", DDRAM_ADDR); errors++; end
-			rd_left <= DDRAM_BURSTCNT; rd_ptr <= DDRAM_ADDR[15:0];
+			if (DDRAM_ADDR[28:16] != 13'h0600 && !is_nic(DDRAM_ADDR)) begin $display("ERROR address %h", DDRAM_ADDR); errors++; end
+			if (is_nic(DDRAM_ADDR) && DDRAM_BURSTCNT != 1) begin $display("ERROR nic burst %0d", DDRAM_BURSTCNT); errors++; end
+			rd_left <= DDRAM_BURSTCNT; rd_ptr <= DDRAM_ADDR[15:0]; rd_nic <= is_nic(DDRAM_ADDR);
 			rd_wait <= 3 + v[12:8];                      // 3 .. 34 clocks to the first beat
 			n_bursts++;
 		end else if (rd_left != 0) begin
 			if (rd_wait != 0) rd_wait <= rd_wait - 1;
 			else if (v[22:20] != 0) begin                // gaps between beats
-				DDRAM_DOUT <= ddr[rd_ptr];
+				DDRAM_DOUT <= rd_nic ? nicm[rd_ptr[10:0]] : ddr[rd_ptr];
 				DDRAM_DOUT_READY <= 1'b1;
 				rd_ptr <= rd_ptr + 1'd1;
 				rd_left <= rd_left - 1;
@@ -120,11 +134,58 @@ module tb;
 		end
 		if (DDRAM_WE && !DDRAM_BUSY) begin
 			if (DDRAM_BURSTCNT != 1) begin $display("ERROR write burst %0d", DDRAM_BURSTCNT); errors++; end
-			if (DDRAM_ADDR[28:16] != 13'h0600) begin $display("ERROR address %h", DDRAM_ADDR); errors++; end
-			ddr[DDRAM_ADDR[15:0]] <= merge(ddr[DDRAM_ADDR[15:0]], DDRAM_DIN, DDRAM_BE);
+			if (is_nic(DDRAM_ADDR)) nicm[DDRAM_ADDR[10:0]] <= merge(nicm[DDRAM_ADDR[10:0]], DDRAM_DIN, DDRAM_BE);
+			else begin
+				if (DDRAM_ADDR[28:16] != 13'h0600) begin $display("ERROR address %h", DDRAM_ADDR); errors++; end
+				ddr[DDRAM_ADDR[15:0]] <= merge(ddr[DDRAM_ADDR[15:0]], DDRAM_DIN, DDRAM_BE);
+			end
 			n_writes++;
 		end
 	end
+
+	// ---------------------------------------- the network card's DDR client
+	// as x68030_nic drives it: a request held until nic_done is seen at a
+	// sysclk edge, read data taken there, the request then down for two clocks
+	// or more. Its own random numbers, so that the other traffic (and the hash)
+	// is the same with and without it.
+	int unsigned n_nrd = 0, n_nwr = 0, nic_t = 0, nic_tmax = 0;
+`ifdef X68030_NIC
+	logic sclk = 0;
+	always @(posedge rclk) sclk <= ~sclk;
+	logic [63:0] rs_nic = 64'h2545f4914f6cdd1d;
+	logic [63:0] nic_ref [0:2047];
+	int unsigned gap = 20;
+	function automatic logic [63:0] xs_nic();
+		rs_nic = rs_nic ^ (rs_nic << 13); rs_nic = rs_nic ^ (rs_nic >> 7); rs_nic = rs_nic ^ (rs_nic << 17);
+		return rs_nic;
+	endfunction
+	initial for (int i = 0; i < 2048; i++) begin nicm[i] = 64'(i) * 64'h100000001b3; nic_ref[i] = 64'(i) * 64'h100000001b3; end
+	always @(posedge sclk) if (rst_n) begin
+		logic [63:0] v, w;
+		v = xs_nic(); w = xs_nic();
+		if (nic_rd || nic_we) begin
+			nic_t <= nic_t + 1;
+			if (nic_t > 40000) begin $display("ERROR nic timeout"); errors++; nic_t <= 0; end
+			if (nic_done) begin
+				if (nic_t > nic_tmax) nic_tmax = nic_t;
+				if (nic_rd) begin
+					n_nrd++;
+					if (nic_dout !== nic_ref[nic_addr[10:0]]) begin
+						$display("ERROR nic read %h: %h want %h", nic_addr, nic_dout, nic_ref[nic_addr[10:0]]); errors++;
+					end
+				end else begin
+					n_nwr++; nic_ref[nic_addr[10:0]] = merge(nic_ref[nic_addr[10:0]], nic_din, nic_be);
+				end
+				nic_rd <= 0; nic_we <= 0; gap <= (v[3:0] == 0) ? 200 + v[15:8] : 1 + v[6:4];
+			end
+		end else if (nic_done && gap == 0) begin $display("ERROR nic_done stays up"); errors++; end
+		else if (gap != 0) gap <= gap - 1;
+		else begin
+			nic_addr <= 29'h7FE0000 + {18'd0, v[30:20]}; nic_din <= w; nic_be <= v[19] ? 8'hff : v[18:11]; nic_t <= 0;
+			if (v[10]) nic_rd <= 1; else nic_we <= 1;
+		end
+	end
+`endif
 
 	// -------------------------------------------------------------- checks
 	logic [63:0] hash = 64'hcbf29ce484222325;
@@ -256,6 +317,13 @@ module tb;
 			if (errors < 30) $display("ERROR memory word %h: %h want %h", i, ddr[i], ref_m[i]);
 			errors++;
 		end
+`ifdef X68030_NIC
+		if (n_nrd < 1000 || n_nwr < 1000) begin $display("ERROR nic: %0d reads, %0d writes", n_nrd, n_nwr); errors++; end
+		for (int i = 0; i < 2048; i++) if (!(nic_we && nic_addr[10:0] == 11'(i)) && nicm[i] !== nic_ref[i]) begin
+			$display("ERROR nic word %h: %h want %h", i, nicm[i], nic_ref[i]); errors++;
+		end
+		$display("NIC reads=%0d writes=%0d longest wait=%0d sysclk", n_nrd, n_nwr, nic_tmax);
+`endif
 		$display("DONE DOUT_REG=%0d ops=%0d reads=%0d writes=%0d rmw=%0d copies=%0d lines=%0d words=%0d bursts=%0d ddr_writes=%0d hash=%h time=%0t errors=%0d",
 		         DOUT_REG, ops, n_ops[0], n_ops[1], n_ops[2], n_ops[3], n_lines, n_words, n_bursts, n_writes, hash, $time, errors);
 		$finish;

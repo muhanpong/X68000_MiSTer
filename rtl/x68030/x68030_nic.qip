@@ -1,0 +1,5 @@
+# X68030MMU: the network card (MiSTer NetBridge) on the X68000 bus
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../netbridge/netbridge.sv]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../netbridge/netbridge_dpram.sv]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) ../netbridge/netbridge_ne2000.sv]
+set_global_assignment -name SYSTEMVERILOG_FILE [file join $::quartus(qip_path) x68030_nic.sv]
