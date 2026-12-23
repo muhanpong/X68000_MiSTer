@@ -1,11 +1,14 @@
--- X68030 build's copy of sys/ascal.vhd (used through sys030.qip). Changed only
--- where the output counters are compared, for the 148.5 MHz HDMI clock:
+-- The core's copy of sys/ascal.vhd (used through sys030.qip), changed for the
+-- 148.5 MHz HDMI clock. Where the output counters are compared:
 --  o_hlast, o_vlast    last pixel of the line, last line of the frame
 --  o_vfirst3, o_vfirst2  o_vcpt_pre3=o_vmin, o_vcpt_pre2=o_vmin
 --  o_vbelow, o_vbottom o_vacpt>o_ivsize, o_vacpt=o_ivsize
 --  o_hrad1, o_hrad2    o_hcpt less the left margin, counted along with it
 -- are registers worked out a clock or more before they are used; the original
--- works them out in the clock that uses them. The outputs are the same on
+-- works them out in the clock that uses them. In the polyphase filters the
+-- register after the sum holds the sum (o_h_poly_sum, o_v_poly_sum) and the
+-- clamp to 0..255 follows it; the original does both before it, in the clock
+-- that also leaves the DSP blocks. The outputs are the same on
 -- every clock for a fixed output format (sim/ascal/run.sh); when the format
 -- changes, the line in progress can end a clock later.
 --------------------------------------------------------------------------------
@@ -1045,6 +1048,11 @@ ARCHITECTURE rtl OF ascal IS
 	SIGNAL o_poly_phase_b,o_poly_phase_b2,o_poly_phase_b3 : poly_phase_t;
 	SIGNAL o_v_poly_phase, o_v_poly_phase2, o_h_poly_phase, o_poly_phase, o_poly_phase1 : poly_phase_interp_t;
 	SIGNAL o_v_poly_pix, o_h_poly_pix, o_h_lum_pix, o_v_lum_pix : type_pix;
+	-- X68030: the polyphase sums' bits that bound looks at, registered in place of its result
+	TYPE type_poly_sum IS RECORD
+		r,g,b : unsigned(11 DOWNTO 0);
+	END RECORD;
+	SIGNAL o_v_poly_sum, o_h_poly_sum : type_poly_sum;
 	SIGNAL o_poly_lum, o_poly_lum1 : unsigned(7 DOWNTO 0);
 	SIGNAL o_poly_lerp_ta, o_poly_lerp_tb : signed(9 DOWNTO 0);
 	SIGNAL o_h_poly_t,o_h_poly_t2,o_v_poly_t   : type_poly_t;
@@ -1085,12 +1093,24 @@ ARCHITECTURE rtl OF ascal IS
 		RETURN t;
 	END FUNCTION;
 
-	FUNCTION poly_final(t : type_poly_t) RETURN type_pix IS
+	-- X68030: poly_final in two halves, the sum before the register and bound after it
+	FUNCTION poly_sum(t : type_poly_t) RETURN type_poly_sum IS
+		VARIABLE r,g,b : unsigned(18 DOWNTO 0);
+		VARIABLE p : type_poly_sum;
+	BEGIN
+		r:=unsigned(t.r0(26 DOWNTO 8)+t.r1(26 DOWNTO 8));
+		g:=unsigned(t.g0(26 DOWNTO 8)+t.g1(26 DOWNTO 8));
+		b:=unsigned(t.b0(26 DOWNTO 8)+t.b1(26 DOWNTO 8));
+		p:=(r=>r(18 DOWNTO 7), g=>g(18 DOWNTO 7), b=>b(18 DOWNTO 7));
+		RETURN p;
+	END FUNCTION;
+
+	FUNCTION poly_bound(s : type_poly_sum) RETURN type_pix IS
 		VARIABLE p : type_pix;
 	BEGIN
-		p.r:=bound(unsigned(t.r0(26 DOWNTO 8)+t.r1(26 DOWNTO 8)),15);
-		p.g:=bound(unsigned(t.g0(26 DOWNTO 8)+t.g1(26 DOWNTO 8)),15);
-		p.b:=bound(unsigned(t.b0(26 DOWNTO 8)+t.b1(26 DOWNTO 8)),15);
+		p.r:=bound(s.r,8);
+		p.g:=bound(s.g,8);
+		p.b:=bound(s.b,8);
 		RETURN p;
 	END FUNCTION;
 
@@ -2712,7 +2732,7 @@ BEGIN
 			o_h_poly_t<=poly_calc(o_h_poly_phase,o_hpixq(8));
 
 			-- C10 : Sum and bound
-			o_h_poly_pix<=poly_final(o_h_poly_t);
+			o_h_poly_sum<=poly_sum(o_h_poly_t);
 
 			-- C11 : Select interpoler ----------------------------
 			o_wadl<=o_dcptv(14);
@@ -3013,7 +3033,7 @@ BEGIN
 				o_v_poly_t<=poly_calc(o_v_poly_phase,o_vpixq);
 
 				-- C11 : Bound
-				o_v_poly_pix<=poly_final(o_v_poly_t);
+				o_v_poly_sum<=poly_sum(o_v_poly_t);
 
 				-- CYCLE 12 -----------------------------------------
 				o_hs<=o_hsv(11);
@@ -3064,6 +3084,11 @@ BEGIN
 			END IF;
 		END IF;
 	END PROCESS VSCAL;
+
+	-----------------------------------------------------------------------------
+	-- X68030: the polyphase results, from the registered sums
+	o_h_poly_pix<=poly_bound(o_h_poly_sum);
+	o_v_poly_pix<=poly_bound(o_v_poly_sum);
 
 	-----------------------------------------------------------------------------
 	-- Low Lag syntoniser interface
