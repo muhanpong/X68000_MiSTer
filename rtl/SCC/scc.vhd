@@ -4,7 +4,13 @@ USE	IEEE.STD_LOGIC_UNSIGNED.ALL;
 
 entity scc is
 generic(
-	CLKCYC	:integer	:=20000
+	CLKCYC	:integer	:=20000;
+	-- 1: what NetBSD's driver needs: RR3 of channel A shows channel B's (the
+	-- mouse's) receive interrupt in bit 2, reading the data clears it and RR0's
+	-- Rx Character Available, and a register read sets the pointer back to 0.
+	-- 0: RR3 reads 0, that RR0 bit stays set after the first byte, and the
+	-- pointer stays after a read
+	HAS_RR3	:integer	:=0
 );
 port(
 	addr	:in std_logic_vector(23 downto 0);
@@ -63,6 +69,9 @@ signal	rxextB	:std_logic;
 signal	rddatB,lrddatB	:std_logic;
 
 component sccreg
+generic(
+	RD_CLR	:integer	:=0
+);
 port(
 	wrdat	:in std_logic_vector(7 downto 0);
 	wr		:in std_logic;
@@ -109,8 +118,8 @@ begin
 	--datAwr<='1' when addrx=x"e98007" and wr='1' else '0';
 	datArd<='1' when addrx=x"e98007" and rd='1' else '0';
 	
-	regA :sccreg port map(wdat,cmdAwr,cmdArd,regAno,regAwr,clk,ce,rstn);
-	regB :sccreg port map(wdat,cmdBwr,cmdBrd,regBno,regBwr,clk,ce,rstn);
+	regA :sccreg generic map(HAS_RR3) port map(wdat,cmdAwr,cmdArd,regAno,regAwr,clk,ce,rstn);
+	regB :sccreg generic map(HAS_RR3) port map(wdat,cmdBwr,cmdBrd,regBno,regBwr,clk,ce,rstn);
 
 	process(clk,rstn)begin
 		if rising_edge(clk) then
@@ -213,6 +222,7 @@ begin
 				lrddatB<='0';
 				rxextB<='0';
 			elsif(ce = '1')then
+				if(HAS_RR3/=0)then lrddatB<=rddatB; end if;
 				if(regBno=x"8" and cmdBrd='1')then
 					rddatB<='1';
 				elsif(datBrd='1')then
@@ -230,10 +240,19 @@ begin
 		end if;
 	end process;
 	
+	GRR: if HAS_RR3 = 0 generate
 	regArdat<=
 		x"04" when regAno=x"0" else
 		iVectR when regAno=x"2" else
 		x"00";
+	end generate;
+	GRR3: if HAS_RR3 /= 0 generate
+	regArdat<=
+		x"04" when regAno=x"0" else
+		iVectR when regAno=x"2" else
+		"00000" & (rxextB and m_inten) & "00" when regAno=x"3" else
+		x"00";
+	end generate;
 	
 	regBrdat<=
 		"0000000" & rxextB when regBno=x"0" else

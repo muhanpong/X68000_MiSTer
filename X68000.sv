@@ -65,6 +65,12 @@ localparam CPU030 = 1;
 `else
 localparam CPU030 = 0;
 `endif
+// X68030MMU build (NetBSD): X68030MMU.qsf defines X68030_MMU too
+`ifdef X68030_MMU
+localparam MMU030 = 1;
+`else
+localparam MMU030 = 0;
+`endif
 
 parameter CONF_STR = {
 `ifdef X68030
@@ -773,7 +779,7 @@ wire [1:0] cpu030_speed = (status[79:78] == 2'd0) ? 2'd2 :
                           (status[79:78] == 2'd1) ? 2'd3 :
                           (status[79:78] == 2'd2) ? 2'd1 : 2'd0;
 
-X68K_top #(.CPU030(CPU030)) X68K_top
+X68K_top #(.CPU030(CPU030), .MMU030(MMU030)) X68K_top
 (
 	.ramclk     (clk_ram),
 	.sysclk     (clk_sys),

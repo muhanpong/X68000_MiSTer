@@ -4,6 +4,13 @@ use ieee.std_logic_arith.all;
 use ieee.std_logic_unsigned.all;
 
 entity sasidev is
+generic(
+	-- 1: a SCSI target has LUN 0 only. For any other LUN, INQUIRY says that
+	-- there is no such unit (first byte 7F), REQUEST SENSE gives Illegal
+	-- Request / Logical Unit Not Supported (5/25), and every other command
+	-- ends in CHECK CONDITION. 0: the LUN is ignored.
+	LUN0_ONLY	:integer	:=0
+);
 port(
 	IDAT		:in std_logic_vector(7 downto 0);
 	ODAT		:out std_logic_vector(7 downto 0);
@@ -357,6 +364,10 @@ begin
 							sectcount(7 downto 0)<=cdb(8);
 						end if;
 
+						if(LUN0_ONLY/=0 and cdb(1)(7 downto 5)/="000" and cdb(0)/=x"03" and cdb(0)/=x"12")then
+							status<=x"02";
+							state<=st_status;
+						else
 						case cdb(0) is
 						when x"00" =>
 							if(capacity=x"0000000000000000")then
@@ -372,8 +383,10 @@ begin
 							IO<='1';
 							if(cdb(4)=x"00")then
 								bytecount<="000000100";
+								if(LUN0_ONLY/=0)then dlen<="000000100"; end if;
 							else
 								bytecount<='0' & cdb(4);
+								if(LUN0_ONLY/=0)then dlen<='0' & cdb(4); end if;
 							end if;
 							state<=st_data;
 						when x"04" =>
@@ -441,16 +454,28 @@ begin
 							status<=x"00";
 							state<=st_status;
 						end case;
+						end if;
 					when st_data =>
 						if(sack='0')then
 							case command is
 							when x"03" =>
 								ODAT<=(others=>'0');
+								if(LUN0_ONLY/=0 and mode_scsi='1' and unit/="000")then
+									case (conv_integer(dlen - bytecount)) is
+									when 0  => ODAT<=x"70";
+									when 2  => ODAT<=x"05";
+									when 7  => ODAT<=x"0a";
+									when 12 => ODAT<=x"25";
+									when others => null;
+									end case;
+								end if;
 								REQ<='1';
 								state<=st_dataw;
 							when x"12" =>
 								case (conv_integer(dlen - bytecount)) is
-								when 0 => ODAT<=x"00";
+								when 0 =>
+									ODAT<=x"00";
+									if(LUN0_ONLY/=0 and unit/="000")then ODAT<=x"7f"; end if;
 								when 1 => ODAT<=x"00";
 								when 2 => ODAT<=x"01";
 								when 3 => ODAT<=x"01";

@@ -81,6 +81,7 @@
 module x68030_cpu
 #(
 	parameter HIGH_BERR = 0,   // 1: A31-A24 != 0 is a bus error, 0: ignored (X68030)
+	parameter MMU = 0,         // 1: the MC68030 with its MMU, 0: the MC68EC030 (X68030)
 	parameter COPRO = 0,       // 1: the AP68030's coprocessor interface (no coprocessor
 	                           // is on this bus: every CpID 1-7 access is a bus error)
 	parameter FAST = 0         // 1: main RAM and ROM reads through the native port and
@@ -175,7 +176,7 @@ reg         fvalid, flast;
 reg   [1:0] fword;
 reg  [31:0] frdata;
 
-ap030_top #(.USE_CE(1), .EC030(1), .COPRO(COPRO), .FAST_PORT(FAST)) cpu
+ap030_top #(.USE_CE(1), .EC030(MMU ? 0 : 1), .COPRO(COPRO), .FAST_PORT(FAST)) cpu
 (
 	.clk(clk), .ce(cpu_ce),
 	.a(cpu_a), .fc(cpu_fc), .siz(cpu_siz), .rw(cpu_rw), .rmc_n(),

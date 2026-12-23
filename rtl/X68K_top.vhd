@@ -12,7 +12,8 @@ generic(
 	ACFREQ		:integer	:=40000;		--Audio clock
 	DACFREQ		:integer	:=16000;		--Audio DAC freq
 	USE_XDF		:integer	:=2;			--dual: both D88 and XDF/DIM disk emulators
-	CPU030		:integer	:=0				--1: X68030 (AP68030 in place of fx68k)
+	CPU030		:integer	:=0;			--1: X68030 (AP68030 in place of fx68k)
+	MMU030		:integer	:=0				--1: X68030 with the MC68030's MMU, for NetBSD (needs CPU030)
 );
 port(
 	ramclk	:in std_logic;
@@ -952,6 +953,7 @@ signal vr_DC            :std_logic;
 component x68030_cpu
 	generic(
 		HIGH_BERR : integer := 0;
+		MMU       : integer := 0;
 		FAST      : integer := 0
 	);
 	port(
@@ -1782,7 +1784,8 @@ generic(
 	sclkfreq		:integer	:=10000;
 	fdwait	:integer	:=10;
 	LEAN			:integer	:=0;
-	SCSI0			:integer	:=0
+	SCSI0			:integer	:=0;
+	LUN0_ONLY		:integer	:=0
 );
 port(
 
@@ -2485,7 +2488,8 @@ end component;
 
 component scc
 generic(
-	CLKCYC	:integer	:=20000
+	CLKCYC	:integer	:=20000;
+	HAS_RR3	:integer	:=0
 );
 port(
 	addr	:in std_logic_vector(23 downto 0);
@@ -3031,6 +3035,7 @@ begin
 	G68030: if CPU030 /= 0 generate
 	MPU : x68030_cpu generic map(
 		HIGH_BERR => 0,
+		MMU       => MMU030,
 		FAST      => 1
 	) port map(
 		clk         => sysclk,
@@ -4700,7 +4705,8 @@ begin
 	);
 	
 	scc_u	:scc generic map(
-		CLKCYC	=>SCFREQ
+		CLKCYC	=>SCFREQ,
+		HAS_RR3	=>MMU030
 	)port map(
 		addr	=>abus(23 downto 0),
 		rd		=>b_rd,
@@ -5016,9 +5022,23 @@ begin
 	midi_doe<=midi_rd;
 
 	fpu_absent_cs <= '1' when abus(23 downto 10)=(x"e9e" & "00") else '0';
+	GBERR: if MMU030 = 0 generate
 	mpu_berr_n <= '0' when b_as='0' and dma_bconte='0' and
 	                       ((midi_cs='1' and pMidi_en='0') or
 	                        fpu_absent_cs='1') else '1';
+	end generate;
+	-- MMU build: no card is in the expansion areas $EA, $EC, $EE and $EF, so they
+	-- are bus errors as on the real bus (NetBSD finds its devices that way), but for
+	-- the MIDI board (above) and the supervisor area registers at $EAFF80
+	GBERRX: if MMU030 /= 0 generate
+	signal exp_absent_cs :std_logic;
+	begin
+	exp_absent_cs <= '1' when abus(23 downto 16)=x"ec" or abus(23 downto 17)=(x"e" & "111") or
+	                          (abus(23 downto 16)=x"ea" and midi_cs='0' and abus(15 downto 4)/=x"ff8") else '0';
+	mpu_berr_n <= '0' when b_as='0' and dma_bconte='0' and
+	                       ((midi_cs='1' and pMidi_en='0') or
+	                        fpu_absent_cs='1' or exp_absent_cs='1') else '1';
+	end generate;
 	
 	midi	:em3802 generic map(
 		sysclk	=>SCFREQ,
@@ -5199,7 +5219,7 @@ begin
 	SASI_MSGf <= SASI_MSG;
 	SASI_RSTf <= SASI_RST;
 	
-	DISKE_D88	:diskemu generic map(FCFREQ,SCFREQ,10,CPU030,CPU030) port map(	-- LEAN and SCSI0 in the X68030 build
+	DISKE_D88	:diskemu generic map(FCFREQ,SCFREQ,10,CPU030,CPU030,MMU030) port map(	-- LEAN and SCSI0 in the X68030 build, LUN0_ONLY in its MMU build
 
 	--SASI
 		sasi_din	=>SASI_H2C,

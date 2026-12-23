@@ -3,6 +3,11 @@ USE	IEEE.STD_LOGIC_1164.ALL;
 USE	IEEE.STD_LOGIC_UNSIGNED.ALL;
 
 entity sccreg is
+generic(
+	-- 1: a read through the pointer sets it back to 0, as in the Z8530;
+	-- 0: it stays, and the next write goes to the register that was read
+	RD_CLR	:integer	:=0
+);
 port(
 	wrdat	:in std_logic_vector(7 downto 0);
 	wr		:in std_logic;
@@ -31,6 +36,7 @@ begin
 				lrd<='0';
 			elsif(ce = '1')then
 				lwr<=wr;
+				if(RD_CLR/=0)then lrd<=rd; end if;
 				if(lwr='0' and wr='1')then
 					if(regsel='0' and wrdat(7 downto 4)="0000")then
 						regno<=wrdat(3 downto 0);

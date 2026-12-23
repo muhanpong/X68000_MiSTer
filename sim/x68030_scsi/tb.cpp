@@ -463,6 +463,81 @@ static void own_id_select() {
 	CHECK(spc_io(4, false, 0) == 0, "Time Out cleared: INTS 0");
 }
 
+// One SCSI command through the ROM's phase calls (_S_SELECT, _S_CMDOUT, _S_DATAIN,
+// _S_STSIN, _S_MSGIN), with a CDB of our own: the block calls above never set a LUN.
+// Returns the status byte, or -1 if a call failed.
+enum { S_SELECT = 0x01, S_CMDOUT = 0x03, S_DATAIN = 0x04, S_STSIN = 0x06, S_MSGIN = 0x07 };
+static int raw_cmd(int id, std::vector<uint8_t> cdb, uint32_t in = 0) {
+	const uint32_t C = 0x9000, ST = 0x9100;
+	for (size_t i = 0; i < cdb.size(); i++) mem[C + i] = cdb[i];
+	memset(mem + BUF, 0xcc, in + 16);
+	mem[ST] = mem[ST + 1] = 0xcc;
+	uint32_t r[5] = {0, 0, 0, 0, 0};
+	r[0] = call(S_SELECT, 0, 0, id, 0, 0);
+	if (!r[0]) r[1] = call(S_CMDOUT, 0, cdb.size(), 0, 0, C);
+	if (!r[0] && in) r[2] = call(S_DATAIN, 0, in, 0, 0, BUF);
+	if (!r[0]) r[3] = call(S_STSIN, 0, 0, 0, 0, ST);
+	if (!r[0]) r[4] = call(S_MSGIN, 0, 0, 0, 0, ST + 1);
+	ticks_n(200);
+	if (r[0] | r[1] | r[2] | r[3] | r[4]) {
+		printf("  raw command %02x %02x: %08x %08x %08x %08x %08x\n", cdb[0], cdb[1], r[0], r[1], r[2], r[3], r[4]);
+		return -1;
+	}
+	return mem[ST];
+}
+#ifndef LUN0_ONLY
+#define LUN0_ONLY 0
+#endif
+// LUNs other than 0: absent with diskemu's LUN0_ONLY (NetBSD probes LUN 1 after a disk
+// at LUN 0, and would find eight disks); without it the LUN is ignored, as it always was.
+static void lun_checks() {
+	printf("== LUNs, diskemu with LUN0_ONLY %d\n", LUN0_ONLY);
+	mem[0xed0070] = 0x17;
+	call(S_RESET, 0, 0, 0, 0, 0);
+	int st;
+	for (int id : {0, 2}) {
+		int slot = slot_of(id);
+		for (int lun = 0; lun < 8; lun++) {
+			uint8_t l = lun << 5;
+			bool absent = LUN0_ONLY && lun;
+			st = raw_cmd(id, {0x12, l, 0, 0, 36, 0}, 36);
+			CHECK(st == 0 && mem[BUF] == (absent ? 0x7f : 0x00) && mem[BUF + 4] == 0x1f && !memcmp(mem + BUF + 16, "X68000", 6),
+				"ID%d LUN%d INQUIRY: status %02x, data %02x .. %02x", id, lun, st, mem[BUF], mem[BUF + 4]);
+			st = raw_cmd(id, {0x00, l, 0, 0, 0, 0});
+			CHECK(st == (absent ? 2 : 0), "ID%d LUN%d TEST UNIT READY: status %02x", id, lun, st);
+			for (uint32_t n : {18u, 4u, 8u}) {
+				st = raw_cmd(id, {0x03, l, 0, 0, (uint8_t)n, 0}, n);
+				uint8_t want[18] = {};
+				if (absent) { want[0] = 0x70; want[2] = 5; want[7] = 10; want[12] = 0x25; }
+				CHECK(st == 0 && !memcmp(mem + BUF, want, n) && mem[BUF + n] == 0xcc,
+					"ID%d LUN%d REQUEST SENSE %u: status %02x, data %02x %02x %02x", id, lun, n, st, mem[BUF], mem[BUF + 1], mem[BUF + 2]);
+			}
+			int nrd = md.nrd, nwr = md.nwr;
+			if (absent) {		// no data phase: READ, WRITE, READ CAPACITY, MODE SENSE
+				std::vector<uint8_t> before = img[slot].d;
+				std::vector<std::vector<uint8_t>> cs = {
+					{0x08, l, 0, 3, 1, 0}, {0x0a, l, 0, 3, 1, 0}, {0x25, l, 0, 0, 0, 0, 0, 0, 0, 0},
+					{0x28, l, 0, 0, 0, 3, 0, 0, 1, 0}, {0x2a, l, 0, 0, 0, 3, 0, 0, 1, 0},
+					{0x1a, l, 4, 0, 36, 0}, {0x5a, l, 4, 0, 0, 0, 0, 0, 36, 0}, {0x1b, l, 0, 0, 1, 0}};
+				for (auto &c : cs) {
+					st = raw_cmd(id, c);
+					CHECK(st == 2, "ID%d LUN%d command %02x: status %02x", id, lun, c[0], st);
+				}
+				ticks_n(20000);
+				CHECK(md.nrd == nrd && md.nwr == nwr && img[slot].d == before, "ID%d LUN%d: the image was accessed", id, lun);
+			} else {
+				st = raw_cmd(id, {0x28, l, 0, 0, 0, (uint8_t)(40 + lun), 0, 0, 1, 0}, 512);
+				CHECK(st == 0, "ID%d LUN%d READ(10): status %02x", id, lun, st);
+				check_read("READ(10)", id, 40 + lun, 1, BUF);
+			}
+		}
+		// LUN 0 is not disturbed by the refused ones
+		CHECK(call(S_TESTUNIT, 0, 0, id, 0, 0) == 0, "ID%d _S_TESTUNIT after the LUN checks", id);
+		CHECK(call(S_READEXT, 60, 2, id, 1, BUF) == 0, "ID%d _S_READEXT after the LUN checks", id);
+		check_read("_S_READEXT after the LUN checks", id, 60, 2, BUF);
+	}
+}
+
 static void int_reedge() {
 	printf("== SPC interrupts with SCTL IE\n");
 	spc_io(4, true, 0xff);
@@ -538,6 +613,7 @@ int main(int argc, char **argv) {
 	run_mode(0x87, "DMA, block chunks");
 	run_mode(0x27, "DMA burst, REQ1 from the SPC");
 	run_mode(0x17, "program transfer");
+	lun_checks();
 	own_id_select();
 	int_reedge();
 

@@ -6,6 +6,7 @@
 `timescale 1ns/1ps
 
 module tb;
+parameter MMU = 0;     // the bridge's: 1 is the X68030MMU build
 parameter COPRO = 0;   // the bridge's: run.sh builds both
 parameter FAST = 0;    // the bridge's native port path (a model of memcont's CPU port below)
 
@@ -45,7 +46,7 @@ wire [15:0] fr_wdat;
 reg  [15:0] fr_rdat = 16'd0;
 wire        fr_ack;
 
-x68030_cpu #(.COPRO(COPRO), .FAST(FAST)) dut
+x68030_cpu #(.MMU(MMU), .COPRO(COPRO), .FAST(FAST)) dut
 (
 	.clk(clk), .sys_ce(sys_ce), .speed(speed[1:0]), .reset_n(reset_n), .reset_out_n(),
 	.as_n(as_n), .rw_n(rw_n), .uds_n(uds_n), .lds_n(lds_n), .fc(fc), .eab(eab),

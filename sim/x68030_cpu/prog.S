@@ -215,6 +215,7 @@ start:
 15:     move.l  #0x3111,%d0             | caches and bursts on again
         movec   %d0,%cacr
 
+        .ifndef MMU
         | ---- 7: MC68EC030: PMOVE to TC/CRP stores and translates nothing
         | (IPLROM 1.3 enables a table and compares to find an MMU)
         move.w  #7,CHK(%a5)
@@ -235,6 +236,7 @@ start:
         bne     fail7
         cmp.l   #0x80C0AA00,16(%a0)     | the value is kept
         bne     fail7
+        .endif
 
         | ---- 8: coprocessor instructions without a coprocessor --------
         | every one takes the F-line exception (format 0, its own PC);

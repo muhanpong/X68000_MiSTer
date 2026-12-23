@@ -14,7 +14,9 @@ generic(
 	-- 1 (X68030 build): ID 0 is a SCSI disk with 512-byte blocks, like IDs
 	-- 2-5, for the X68030's built-in SCSI; 0: a SASI disk (256-byte blocks,
 	-- two to an SD block)
-	SCSI0			:integer	:=0
+	SCSI0			:integer	:=0;
+	-- 1 (X68030 MMU build): the SCSI disks have LUN 0 only (see sasidev)
+	LUN0_ONLY		:integer	:=0
 );
 port(
 
@@ -617,6 +619,9 @@ port(
 end component;
 
 component sasidev
+generic(
+	LUN0_ONLY	:integer	:=0
+);
 port(
 	IDAT		:in std_logic_vector(7 downto 0);
 	ODAT		:out std_logic_vector(7 downto 0);
@@ -2595,7 +2600,7 @@ begin
 	sxs0_wrreq	<=s0_wrreq   when disk_mode='1' else '0';
 	sxs0_syncreq	<=s0_syncreq when disk_mode='1' else '0';
 
-	sasi	:sasidev port map(
+	sasi	:sasidev generic map(LUN0_ONLY) port map(
 		IDAT	=>sasi_din,
 		ODAT	=>sasi1_dout,
 		SEL	=>sasi_sel,
