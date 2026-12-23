@@ -123,6 +123,7 @@ end
 
 //latch outputs
 wire    [7:0]   dbus_inlatch_temp;
+wire    [7:0]   abus_inlatch_temp; //the address value, see below
 wire            dreg_rq_inlatch, areg_rq_inlatch;
 
 //Synchronizer DFF
@@ -169,6 +170,10 @@ end
 //Stable data bus value; without this, a data value will overwrite a address value on a fast write cycle(6502@8MHz).
 //The actual YM2151 is slow, so when the CPU writes a new value, it takes a significant amount of time for the old value
 //to change(<20 ns). But an FPGA is fast. So the value has already changed before the address register samples the value.
+//
+//X68000 core: the address takes up to 1 us from the bus to here, and a data write may come before that (0.3 us after the
+//address write is over): with one input latch for both, the data then took the address's place. The address and the data
+//have an input latch each.
 reg     [7:0]   dbus_inlatch; 
 always @(posedge i_EMUCLK) begin
     if(!phi1ncen_n) begin
@@ -176,7 +181,8 @@ always @(posedge i_EMUCLK) begin
             dbus_inlatch <= 8'h00;
         end
         else begin
-            if(areg_rq_synced1 | dreg_rq_synced1) dbus_inlatch <= dbus_inlatch_temp;
+            if(areg_rq_synced1)      dbus_inlatch <= abus_inlatch_temp;
+            else if(dreg_rq_synced1) dbus_inlatch <= dbus_inlatch_temp;
         end
     end
 end
@@ -193,7 +199,10 @@ if(FULLY_SYNCHRONOUS == 0) begin : FULLY_SYNCHRONOUS_0_busctrl
 
     //D latch
     primitive_dlatch #(.WIDTH(8)) u_dbus_inlatch_temp (
-        .i_EN(dbus_inlatch_temp_en), .i_D(i_D), .o_Q(dbus_inlatch_temp)
+        .i_EN(dbus_inlatch_temp_en & i_A0), .i_D(i_D), .o_Q(dbus_inlatch_temp)
+    );
+    primitive_dlatch #(.WIDTH(8)) u_abus_inlatch_temp (
+        .i_EN(dbus_inlatch_temp_en & ~i_A0), .i_D(i_D), .o_Q(abus_inlatch_temp)
     );
 
     //SR latch
@@ -236,7 +245,11 @@ else begin : FULLY_SYNCHRONOUS_1_busctrl
     //D latch
     primitive_syncdlatch #(.WIDTH(8)) u_dbus_inlatch_temp (
         .i_EMUCLK(i_EMUCLK), .i_RST_n(i_MRST_n),
-        .i_EN(dbus_inlatch_temp_en), .i_D(din), .o_Q(dbus_inlatch_temp)
+        .i_EN(dbus_inlatch_temp_en & a0), .i_D(din), .o_Q(dbus_inlatch_temp)
+    );
+    primitive_syncdlatch #(.WIDTH(8)) u_abus_inlatch_temp (
+        .i_EMUCLK(i_EMUCLK), .i_RST_n(i_MRST_n),
+        .i_EN(dbus_inlatch_temp_en & ~a0), .i_D(din), .o_Q(abus_inlatch_temp)
     );
 
     //SR latch
