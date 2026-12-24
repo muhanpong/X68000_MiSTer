@@ -24,3 +24,11 @@ set_multicycle_path -from {emu:emu|X68K_top:X68K_top|x68k_native_crtc:CRTC|field
 # the next line's address: the same two clocks into cachecont as vaddr.
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|*_voffset_lat[*]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -setup 2
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|*_voffset_lat[*]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -hold 1
+
+# X68030MMU build: the memory above 16 MB. tvram_ddr's xm_dout (80 MHz) is
+# written before xm_done rises, and x68030_xmem (40 MHz) takes it into rdata
+# only after it has seen xm_done; the next change needs a new request. It is
+# still for at least 37.5 ns before and 112.5 ns after every edge that takes
+# it (sim/xmem_port), so no hold time between the two is real. In the other
+# builds this matches nothing.
+set_false_path -hold -from {*|tvram_ddr:TVRAM_DDR_I|xm_dout[*]} -to {*|x68030_xmem:*|rdata[*]}
