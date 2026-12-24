@@ -43,3 +43,4 @@ sim/x68030_l2/build/
 sim/x68030_scsi/build/
 sim/mounts/build/
 sim/scc/build/
+tools/nbwifi/nbwifi
