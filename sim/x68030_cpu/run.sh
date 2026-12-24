@@ -5,7 +5,8 @@
 # X68030 build) and through the X68000 bus (FAST 0): the program must pass
 # the same way in each, and with the second-level cache in that path (1 as the
 # third number).  CONFIGS="c:f:l ..." picks them; a fourth
-# number 1 adds the memory above 16 MB and xmem.S, its test, DEFS adds defines.
+# number 1 adds the memory above 16 MB with xmem.S, its test, and
+# stress.S, random loads and stores there and in main RAM, DEFS adds defines.
 # MMU=1 run.sh: the processor with its MMU (the X68030MMU build), without the
 # coprocessor interface: prog.S less its check that there is no MMU, then
 # mmu.S, which translates, faults and restarts as NetBSD's kernel does.
@@ -23,7 +24,7 @@ ghdl -a --std=08 -fsynopsys --workdir=build $RTL/INTcont.vhd
 ghdl synth --std=08 -fsynopsys --workdir=build --out=verilog intcont > build/intcont.v
 
 # the test programs
-[ $MMU = 1 ] && ASM="$PROGS xmem" || ASM=$PROGS
+[ $MMU = 1 ] && ASM="$PROGS xmem stress" || ASM=$PROGS
 for p in $ASM; do
 m68k-linux-gnu-as -m68030 -m68881 -m68851 $SYM -o build/$p$MMU.o $p.S
 m68k-linux-gnu-ld -Ttext=0 -e 0 -o build/$p$MMU.elf build/$p$MMU.o
@@ -41,7 +42,7 @@ for cf in ${CONFIGS:-$ALLCF}; do
 IFS=: read c f l x <<E
 $cf
 E
-x=${x:-0}; P=$PROGS; [ $x = 1 ] && P="$PROGS xmem"
+x=${x:-0}; P=$PROGS; [ $x = 1 ] && P="$PROGS xmem stress"
 verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTH -Wno-TIMESCALEMOD \
   -Wno-CASEINCOMPLETE --output-split 20000 --output-split-cfuncs 500 -CFLAGS -O1 \
   -I$AP -I$AP/core --top-module tb -GMMU=$MMU -GCOPRO=$c -GFAST=$f -GL2=$l -GXMEM=$x $DEFS --Mdir build/obj$MMU$c$f$l$x -o tb_x68030 \
