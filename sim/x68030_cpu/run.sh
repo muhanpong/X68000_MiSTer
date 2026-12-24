@@ -3,7 +3,8 @@
 # the AP68030's coprocessor interface left out (COPRO 0, the X68030 build)
 # and in (COPRO 1), and with main RAM through the native port (FAST 1, the
 # X68030 build) and through the X68000 bus (FAST 0): the program must pass
-# the same way in each.  CONFIGS="c:f ..." picks them, DEFS adds defines.
+# the same way in each, and with the second-level cache in that path (1 as the
+# third number).  CONFIGS="c:f:l ..." picks them, DEFS adds defines.
 # MMU=1 run.sh: the processor with its MMU (the X68030MMU build), without the
 # coprocessor interface: prog.S less its check that there is no MMU, then
 # mmu.S, which translates, faults and restarts as NetBSD's kernel does.
@@ -14,7 +15,7 @@ RTL=../../rtl
 AP=$RTL/AP68030
 mkdir -p build
 MMU=${MMU:-0}
-if [ $MMU = 1 ]; then PROGS="prog mmu"; ALLCF="0:1 0:0"; SYM="--defsym MMU=1"; else PROGS=prog; ALLCF="0:1 0:0 1:1"; SYM=; fi
+if [ $MMU = 1 ]; then PROGS="prog mmu"; ALLCF="0:1:1 0:1:0 0:0:0"; SYM="--defsym MMU=1"; else PROGS=prog; ALLCF="0:1:0 0:1:1 0:0:0 1:1:0"; SYM=; fi
 
 # the core's interrupt controller, VHDL to Verilog
 ghdl -a --std=08 -fsynopsys --workdir=build $RTL/INTcont.vhd
@@ -33,22 +34,24 @@ open('build/$p$MMU.hex','w').write('\n'.join('%04x' % (d[i]<<8|d[i+1]) for i in 
 done
 
 fail=0
-# configurations COPRO:FAST; the X68030 build is 0:1
+# configurations COPRO:FAST:L2; the X68030 build is 0:1:0, X68030MMU 0:1:1
 for cf in ${CONFIGS:-$ALLCF}; do
-c=${cf%%:*}; f=${cf##*:}
+IFS=: read c f l <<E
+$cf
+E
 verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTH -Wno-TIMESCALEMOD \
   -Wno-CASEINCOMPLETE --output-split 20000 --output-split-cfuncs 500 -CFLAGS -O1 \
-  -I$AP -I$AP/core --top-module tb -GMMU=$MMU -GCOPRO=$c -GFAST=$f $DEFS --Mdir build/obj$MMU$c$f -o tb_x68030 \
-  tb.sv $RTL/x68030/x68030_cpu.v build/intcont.v \
+  -I$AP -I$AP/core --top-module tb -GMMU=$MMU -GCOPRO=$c -GFAST=$f -GL2=$l $DEFS --Mdir build/obj$MMU$c$f$l -o tb_x68030 \
+  tb.sv $RTL/x68030/x68030_cpu.v $RTL/x68030/x68030_l2.v build/intcont.v \
   $AP/ap030_top.v $AP/ap030_core.v $AP/ap030_memsys.v $AP/ap030_mmu.v $AP/ap030_mmu_ec.v $AP/ap030_cache.v \
   $AP/ap030_bus.v $AP/ap030_alu.v $AP/ap030_muldiv.v $AP/ap030_regfile.v \
-  > build/build$MMU$c$f.log 2>&1 || { grep -E "^%Error" build/build$MMU$c$f.log | head -20; exit 1; }
+  > build/build$MMU$c$f$l.log 2>&1 || { grep -E "^%Error" build/build$MMU$c$f$l.log | head -20; exit 1; }
 
 for s in ${SPEEDS:-0 1 2 3}; do
 for p in $PROGS; do
-	log=build/run_$p${MMU}_$c${f}_$s.log
-	echo "== $p, MMU $MMU, COPRO $c, FAST $f, speed $s"
-	build/obj$MMU$c$f/tb_x68030 +hex=build/$p$MMU.hex +limit=12000000 +speed=$s "$@" | tee $log
+	log=build/run_$p${MMU}_$c$f${l}_$s.log
+	echo "== $p, MMU $MMU, COPRO $c, FAST $f, L2 $l, speed $s"
+	build/obj$MMU$c$f$l/tb_x68030 +hex=build/$p$MMU.hex +limit=12000000 +speed=$s "$@" | tee $log
 	grep -q "^PASS" $log || fail=1
 done
 done

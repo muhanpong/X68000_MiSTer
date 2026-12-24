@@ -84,8 +84,10 @@ module x68030_cpu
 	parameter MMU = 0,         // 1: the MC68030 with its MMU, 0: the MC68EC030 (X68030)
 	parameter COPRO = 0,       // 1: the AP68030's coprocessor interface (no coprocessor
 	                           // is on this bus: every CpID 1-7 access is a bus error)
-	parameter FAST = 0         // 1: main RAM and ROM reads through the native port and
+	parameter FAST = 0,        // 1: main RAM and ROM reads through the native port and
 	                           // the memory controller's CPU port (fr_*)
+	parameter L2 = 0           // 1: x68030_l2 between the native port and those requests,
+	                           // and the MMU's table searches in main RAM through them
 )
 (
 	input             clk,         // sysclk (40 MHz)
@@ -175,8 +177,11 @@ wire        fast_match, fast_ready;
 reg         fvalid, flast;
 reg   [1:0] fword;
 reg  [31:0] frdata;
+wire        p_ready, p_valid, p_last;      // the answers, as the processor gets them
+wire  [1:0] p_word;
+wire [31:0] p_rdata;
 
-ap030_top #(.USE_CE(1), .EC030(MMU ? 0 : 1), .COPRO(COPRO), .FAST_PORT(FAST)) cpu
+ap030_top #(.USE_CE(1), .EC030(MMU ? 0 : 1), .COPRO(COPRO), .FAST_PORT(FAST), .FAST_TABLE(L2)) cpu
 (
 	.clk(clk), .ce(cpu_ce),
 	.a(cpu_a), .fc(cpu_fc), .siz(cpu_siz), .rw(cpu_rw), .rmc_n(),
@@ -191,8 +196,8 @@ ap030_top #(.USE_CE(1), .EC030(MMU ? 0 : 1), .COPRO(COPRO), .FAST_PORT(FAST)) cp
 	.cdis_n(1'b1), .mmudis_n(1'b1), .refill_n(), .status_n(),
 	.fast_req(fast_req), .fast_addr(fast_addr), .fast_fc(fast_fc), .fast_rw(fast_rw),
 	.fast_ci(), .fast_burst(fast_burst), .fast_be(fast_be), .fast_wdata(fast_wdata),
-	.fast_match(fast_match), .fast_ready(fast_ready),
-	.fast_valid(fvalid), .fast_last(flast), .fast_word(fword), .fast_rdata(frdata),
+	.fast_match(fast_match), .fast_ready(p_ready),
+	.fast_valid(p_valid), .fast_last(p_last), .fast_word(p_word), .fast_rdata(p_rdata),
 	.dbg_pc(dbg_pc), .dbg_sr(), .dbg_state(), .dbg_inst(),
 	.tm_pop(), .tm_md(), .tm_ir(), .tm_q(), .tm_qn(), .tm_scan(), .tm_flush(),
 	.fetch_stop_v(1'b0), .fetch_stop(32'd0), .fetch_scan_v(1'b0), .fetch_scan_to(32'd0),
@@ -227,6 +232,34 @@ assign fast_match = (FAST != 0) && !ovl && (fast_fc != 3'b111) &&
                     (fast_addr[23:22] != 2'b11 ||                        // main RAM
                      (fast_addr[23:20] == 4'hF && fast_rw));             // ROM, reads
 assign fast_ready = (st == S_FRDY);
+
+// What the states below serve: the native port itself, or what x68030_l2
+// passes on of it.  A write that x68030_l2 has answered is still to be done
+// here, so there its requests go before the processor's X68000 bus cycles.
+wire        m_req, m_rw, m_burst, m_ce;
+wire [23:0] m_addr;
+wire  [3:0] m_be;
+wire [31:0] m_wdata;
+generate if (L2 != 0) begin : g_l2
+	reg l_we;                                  // the processor's own bus writes, once each
+	always @(posedge clk) l_we <= ~as_n & ~rw_n;
+	x68030_l2 l2 (
+		.clk(clk), .reset_n(reset_n), .cpu_ce(cpu_ce),
+		.u_req(fast_req), .u_rw(fast_rw), .u_burst(fast_burst), .u_addr(fast_addr[23:0]),
+		.u_be(fast_be), .u_wdata(fast_wdata), .u_ready(p_ready),
+		.u_valid(p_valid), .u_last(p_last), .u_word(p_word), .u_rdata(p_rdata),
+		.d_req(m_req), .d_rw(m_rw), .d_burst(m_burst), .d_addr(m_addr), .d_be(m_be), .d_wdata(m_wdata),
+		.d_ce(m_ce), .d_ready(fast_ready), .d_valid(fvalid), .d_last(flast), .d_word(fword), .d_rdata(frdata),
+		.inv_a(snp_we), .inv_a_addr(snp_a[23:4]),
+		.inv_b(~as_n & ~rw_n & ~l_we), .inv_b_addr(eab[23:4])
+	);
+end else begin : g_no_l2
+	assign m_req = fast_req;   assign m_rw = fast_rw;       assign m_burst = fast_burst;
+	assign m_addr = fast_addr[23:0]; assign m_be = fast_be; assign m_wdata = fast_wdata;
+	assign m_ce = cpu_ce;
+	assign p_ready = fast_ready; assign p_valid = fvalid;   assign p_last = flast;
+	assign p_word = fword;       assign p_rdata = frdata;
+end endgenerate
 
 // FAST request, as taken
 reg  [23:4] f_line;
@@ -278,11 +311,11 @@ always @(posedge clk) begin
 		idle_r <= 1'b0;
 		f_cep  <= sys_ce;
 		f_age  <= 1'b1;
-		if (fvalid & cpu_ce) begin fvalid <= 1'b0; flast <= 1'b0; end   // beat taken
+		if (fvalid & m_ce) begin fvalid <= 1'b0; flast <= 1'b0; end     // beat taken
 		case (st)
 		S_IDLE: begin
 			idle_r <= 1'b1;
-			if (c_start) begin
+			if (c_start && !(L2 != 0 && m_req)) begin
 				if (c_iack) begin
 					if (can_start) begin
 						idle_r <= 1'b0;
@@ -305,7 +338,7 @@ always @(posedge clk) begin
 					cpu_ciin_n <= ~c_ci;
 					st <= S_XFER;
 				end
-			end else if (FAST != 0 && fast_req && can_start) begin
+			end else if (FAST != 0 && m_req && can_start) begin
 				idle_r <= 1'b0;
 				fr_act <= 1'b1;
 				st <= S_FRDY;
@@ -314,28 +347,28 @@ always @(posedge clk) begin
 
 		// ---- FAST: native port requests -------------------------------
 		S_FRDY: begin
-			if (~fast_req) begin
+			if (~m_req) begin
 				fr_act <= 1'b0;                          // withdrawn (not expected)
 				st <= S_FREC;
-			end else if (cpu_ce) begin                   // taken at this edge
-				f_line <= fast_addr[23:4];
-				f_lw   <= fast_addr[3:2];
-				f_n    <= fast_burst ? 2'd3 : 2'd0;
-				f_be   <= fast_be;
-				f_wd   <= fast_wdata;
+			end else if (m_ce) begin                   // taken at this edge
+				f_line <= m_addr[23:4];
+				f_lw   <= m_addr[3:2];
+				f_n    <= m_burst ? 2'd3 : 2'd0;
+				f_be   <= m_be;
+				f_wd   <= m_wdata;
 				f_age  <= 1'b0;
 				f_cep  <= 1'b0;
-				if (fast_rw) begin
-					fr_addr <= {fast_addr[23:2], 1'b0};
+				if (m_rw) begin
+					fr_addr <= {m_addr[23:2], 1'b0};
 					fr_rd   <= 1'b1;
 					f_half  <= 1'b0;
 					st <= S_FRD;
 				end else begin
 					// the first word with a byte to write
-					f_half  <= ~|fast_be[3:2];
-					fr_addr <= {fast_addr[23:2], ~|fast_be[3:2]};
-					fr_wdat <= |fast_be[3:2] ? fast_wdata[31:16] : fast_wdata[15:0];
-					fr_wr   <= |fast_be[3:2] ? fast_be[3:2] : fast_be[1:0];
+					f_half  <= ~|m_be[3:2];
+					fr_addr <= {m_addr[23:2], ~|m_be[3:2]};
+					fr_wdat <= |m_be[3:2] ? m_wdata[31:16] : m_wdata[15:0];
+					fr_wr   <= |m_be[3:2] ? m_be[3:2] : m_be[1:0];
 					st <= S_FWR;
 				end
 			end
@@ -348,7 +381,7 @@ always @(posedge clk) begin
 					f_half  <= 1'b1;
 					fr_addr[1] <= 1'b1;
 					f_age   <= 1'b0;
-				end else if (~fvalid | cpu_ce) begin     // the last beat is (being) taken
+				end else if (~fvalid | m_ce) begin     // the last beat is (being) taken
 					frdata <= {f_hi, fr_rdat};
 					fword  <= f_lw;
 					fvalid <= 1'b1;

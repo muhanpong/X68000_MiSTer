@@ -22,6 +22,7 @@ module ap030_top
 	// those reads keep the data function code there.
 	parameter PCREL_PROGRAM_SPACE = 1,
 	parameter FAST_PORT = 0,
+	parameter FAST_TABLE = 0,     // 1: table searches too, where fast_match allows
 	// USE_CE = 1: the processor clock is clk gated by ce (a clock enable in
 	// the clk domain): the core advances on the rising edges of clk with ce
 	// set and on the falling edge that follows each of them, so ce every
@@ -233,7 +234,7 @@ ap030_core #(.PCREL_PROGRAM_SPACE(PCREL_PROGRAM_SPACE), .COPRO(COPRO)) core (
 	.nmi_vec_nocache(nmi_vec_nocache), .fetch_lazy(fetch_lazy)
 );
 
-ap030_memsys #(.FAST_PORT(FAST_PORT), .EC030(EC030)) memsys (
+ap030_memsys #(.FAST_PORT(FAST_PORT), .FAST_TABLE(FAST_TABLE), .EC030(EC030)) memsys (
 	.clk(clk), .ce(ce_r), .ce_f(ce_f), .rst(rst),
 	.cacr(cacr), .cacr_ci(cacr_ci), .cacr_cei(cacr_cei), .cacr_cd(cacr_cd), .cacr_ced(cacr_ced),
 	.caar_idx(caar_idx), .cdis(cdis_s), .mmudis(mmudis_s), .halted(halted),

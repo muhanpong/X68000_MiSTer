@@ -1,0 +1,1 @@
+speed 2: 300000 requests (239971 reads, 25123 answered by the cache, 60033 writes, 138206 lines dropped, 385 reads raced one), 6448351 clocks: PASS

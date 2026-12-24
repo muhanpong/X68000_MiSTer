@@ -9,6 +9,7 @@ module tb;
 parameter MMU = 0;     // the bridge's: 1 is the X68030MMU build
 parameter COPRO = 0;   // the bridge's: run.sh builds both
 parameter FAST = 0;    // the bridge's native port path (a model of memcont's CPU port below)
+parameter L2 = 0;      // the bridge's: x68030_l2 in that path
 
 reg clk = 1'b0;
 always #12.5 clk = ~clk;                       // 40 MHz
@@ -46,7 +47,7 @@ wire [15:0] fr_wdat;
 reg  [15:0] fr_rdat = 16'd0;
 wire        fr_ack;
 
-x68030_cpu #(.MMU(MMU), .COPRO(COPRO), .FAST(FAST)) dut
+x68030_cpu #(.MMU(MMU), .COPRO(COPRO), .FAST(FAST), .L2(L2)) dut
 (
 	.clk(clk), .sys_ce(sys_ce), .speed(speed[1:0]), .reset_n(reset_n), .reset_out_n(),
 	.as_n(as_n), .rw_n(rw_n), .uds_n(uds_n), .lds_n(lds_n), .fc(fc), .eab(eab),
@@ -247,8 +248,8 @@ always @(posedge clk) begin
 	if (fr_act && !fr_act_l) begin
 		if (dut.fast_rw) f_reads = f_reads + 1; else f_writes = f_writes + 1;
 	end
-	if (dut.st == 4'd12 && dut.cpu_ce && dut.fast_req && dut.fast_burst) f_bursts = f_bursts + 1;
-	if (dut.fvalid && dut.cpu_ce) f_beats = f_beats + 1;
+	if (dut.st == 4'd12 && dut.m_ce && dut.m_req && dut.m_burst) f_bursts = f_bursts + 1;
+	if (dut.fvalid && dut.m_ce) f_beats = f_beats + 1;
 `ifdef FTRACE
 	if (phase >= 5 && dut.st == 4'd12 && dut.cpu_ce && dut.fast_req)
 		$display("  cyc %0d: native %s %08x be %b burst %0d wd %08x  pc %08x", cycles, dut.fast_rw ? "R" : "W",
