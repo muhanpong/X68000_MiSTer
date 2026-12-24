@@ -10,6 +10,7 @@ parameter MMU = 0;     // the bridge's: 1 is the X68030MMU build
 parameter COPRO = 0;   // the bridge's: run.sh builds both
 parameter FAST = 0;    // the bridge's native port path (a model of memcont's CPU port below)
 parameter L2 = 0;      // the bridge's: x68030_l2 in that path
+parameter XMEM = 0;    // the bridge's: memory above 16 MB (a model of tvram_ddr's port below)
 
 reg clk = 1'b0;
 always #12.5 clk = ~clk;                       // 40 MHz
@@ -47,7 +48,7 @@ wire [15:0] fr_wdat;
 reg  [15:0] fr_rdat = 16'd0;
 wire        fr_ack;
 
-x68030_cpu #(.MMU(MMU), .COPRO(COPRO), .FAST(FAST), .L2(L2)) dut
+x68030_cpu #(.MMU(MMU), .COPRO(COPRO), .FAST(FAST), .L2(L2), .XMEM(XMEM)) dut
 (
 	.clk(clk), .sys_ce(sys_ce), .speed(speed[1:0]), .reset_n(reset_n), .reset_out_n(),
 	.as_n(as_n), .rw_n(rw_n), .uds_n(uds_n), .lds_n(lds_n), .fc(fc), .eab(eab),
@@ -60,8 +61,38 @@ x68030_cpu #(.MMU(MMU), .COPRO(COPRO), .FAST(FAST), .L2(L2)) dut
 `endif
 	.fr_act(fr_act), .fr_addr(fr_addr), .fr_rd(fr_rd), .fr_wr(fr_wr), .fr_wdat(fr_wdat),
 	.fr_rdat(fr_rdat), .fr_ack(fr_ack),
+	.xm_rd(xm_rd), .xm_we(xm_we), .xm_addr(xm_addr), .xm_din(xm_din), .xm_be(xm_be), .xm_dout(xm_dout), .xm_done(xm_done),
 	.dbg_pc(pc), .dbg_vbr(), .dbg_cacr(), .dbg_halted(halted)
 );
+
+// XMEM: tvram_ddr's client port with 1 MB of DDR3 behind it, the address
+// bits above that folded in so that a wrong one shows
+reg  [63:0] ddr [0:131071];
+wire        xm_rd, xm_we;
+wire [28:0] xm_addr;
+wire [63:0] xm_din;
+wire  [7:0] xm_be;
+reg [127:0] xm_dout = 128'd0;
+reg         xm_done = 1'b0;
+integer     xm_wait = 0, x_reads = 0, x_writes = 0;
+wire [16:0] xi = xm_addr[16:0] ^ {xm_addr[23:17], 10'd0};
+always @(posedge clk) begin
+	if (!xm_rd && !xm_we) begin xm_done <= 1'b0; xm_wait <= 5 + $urandom % 20; end
+	else if (!xm_done) begin
+		if (xm_wait != 0) xm_wait <= xm_wait - 1;
+		else begin
+			xm_done <= 1'b1;
+			if (xm_addr[28:24] != 5'b00110 || (xm_rd && xm_we) || (xm_rd && xm_addr[0]) || xm_addr[23:21] == 3'd0) begin
+				$display("ERROR: DDR3 request rd %0d we %0d at %08x", xm_rd, xm_we, {xm_addr, 3'd0}); errors = errors + 1;
+			end
+			if (xm_rd) begin xm_dout <= {ddr[xi | 17'd1], ddr[xi]}; x_reads = x_reads + 1; end
+			else begin
+				for (integer k = 0; k < 8; k = k + 1) if (xm_be[k]) ddr[xi][8*k +: 8] <= xm_din[8*k +: 8];
+				x_writes = x_writes + 1;
+			end
+		end
+	end
+end
 
 // X68K_top.vhd glue
 wire [23:0] mpu_addr = {eab, ~lds_n & uds_n};
@@ -344,6 +375,7 @@ end
 
 final begin
 	$display("DMAC grants %0d (on an idle bus %0d), longest wait %0d clocks, errors %0d", dma_grants, idle_grants, dma_wait_max, errors);
+	if (XMEM) $display("memory above 16 MB: %0d lines read, %0d writes", x_reads, x_writes);
 	if (FAST) $display("native port: %0d reads (%0d bursts), %0d writes, %0d beats", f_reads, f_bursts, f_writes, f_beats);
 	if (dma_wait_max > 256) begin                // about 16 clocks when fair
 		$display("ERROR: the DMAC waited %0d clocks for the bus", dma_wait_max);

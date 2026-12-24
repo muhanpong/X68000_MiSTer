@@ -10,3 +10,6 @@ set_global_assignment -name SEED 1
 # the Nereid's Ethernet through MiSTer NetBridge (X68000.sv, X68K_top, tvram_ddr)
 set_global_assignment -name VERILOG_MACRO "X68030_NIC=1"
 set_global_assignment -name QIP_FILE rtl/x68030/x68030_nic.qip
+
+# memory at $01000000-$07FFFFFF in the DDR3 (X68000.sv, X68K_top, x68030_xmem, tvram_ddr)
+set_global_assignment -name VERILOG_MACRO "X68030_XMEM=1"

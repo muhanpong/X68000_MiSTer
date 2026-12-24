@@ -2,8 +2,9 @@
 // x68030_l2: a second-level cache between the AP68030's native port and    //
 // the bridge's own native-port requests (x68030_cpu, FAST).                //
 //                                                                          //
-// 16 KB, direct mapped, 16-byte lines, for main RAM ($000000-$BFFFFF); the //
-// rest of what the native port carries (ROM reads) passes through.         //
+// 16 KB, direct mapped, 16-byte lines, for main RAM ($000000-$BFFFFF) and  //
+// the memory above 16 MB ($01000000-$07FFFFFF, x68030_xmem); the rest of   //
+// what the native port carries (ROM reads) passes through.                 //
 //                                                                          //
 // * A read that hits is answered from the third clock after it is taken,   //
 //   a longword a clock, without the X68000 bus or the memory controller.   //
@@ -32,7 +33,7 @@ module x68030_l2
 	input             u_req,       // with the address match
 	input             u_rw,
 	input             u_burst,
-	input      [23:0] u_addr,
+	input      [26:0] u_addr,
 	input       [3:0] u_be,
 	input      [31:0] u_wdata,
 	output            u_ready,
@@ -45,7 +46,7 @@ module x68030_l2
 	output reg        d_req,
 	output reg        d_rw,
 	output reg        d_burst,
-	output reg [23:0] d_addr,
+	output reg [26:0] d_addr,
 	output reg  [3:0] d_be,
 	output reg [31:0] d_wdata,
 	output            d_ce,
@@ -62,9 +63,9 @@ module x68030_l2
 	input      [23:4] inv_b_addr
 );
 
-// A line's tag is A23-A14; 11xxxxxxxx ($C00000 up) is never cached and marks
-// an empty line.
-localparam [9:0] EMPTY = 10'h3FF;
+// A line's tag is A26-A14; $C00000-$FFFFFF is never cached, and its last
+// tag marks an empty line.
+localparam [12:0] EMPTY = 13'h03FF;
 
 localparam S_CLR  = 3'd0,   // emptying the tags
            S_IDLE = 3'd1,
@@ -77,7 +78,7 @@ localparam S_CLR  = 3'd0,   // emptying the tags
 
 reg  [2:0] st = S_CLR;
 reg  [9:0] clr_n = 10'd0;
-reg [23:2] r_addr;
+reg [26:2] r_addr;
 reg        r_burst, r_cache, r_first, r_kill;
 reg  [3:0] r_be;
 reg [31:0] r_wd;
@@ -94,8 +95,9 @@ assign d_ce    = adv;
 // tags and data: one read port, one write port each
 //---------------------------------------------------------------------------
 reg         tag_we;
-reg   [9:0] tag_wa, tag_wd, tag_q;
-(* ramstyle = "M10K" *) reg [9:0] tag [0:1023];
+reg   [9:0] tag_wa;
+reg  [12:0] tag_wd, tag_q;
+(* ramstyle = "M10K" *) reg [12:0] tag [0:1023];
 
 reg   [3:0] dat_we;
 reg  [11:0] dat_wa, dat_ra;
@@ -116,7 +118,7 @@ always @(posedge clk) begin if (dat_we[2]) dat2[dat_wa] <= dat_wd[23:16]; q2 <= 
 always @(posedge clk) begin if (dat_we[1]) dat1[dat_wa] <= dat_wd[15:8];  q1 <= dat1[dat_ra]; end
 always @(posedge clk) begin if (dat_we[0]) dat0[dat_wa] <= dat_wd[7:0];   q0 <= dat0[dat_ra]; end
 
-wire hit = r_cache & (tag_q == r_addr[23:14]);
+wire hit = r_cache & (tag_q == r_addr[26:14]);
 
 wire [1:0] n_next = n + 2'd1;
 always @* case (st)
@@ -160,7 +162,7 @@ always @* begin
 	end else if (inv) begin
 		tag_we = 1'b1; tag_wa = inv_i;
 	end else if (st == S_TAG) begin                    // nothing looks at the tag during a fill
-		tag_we = ~r_kill; tag_wd = r_addr[23:14];
+		tag_we = ~r_kill; tag_wd = r_addr[26:14];
 	end
 end
 
@@ -189,9 +191,9 @@ always @(posedge clk) begin
 		end
 
 		S_IDLE: if (take) begin
-			r_addr  <= u_addr[23:2];
+			r_addr  <= u_addr[26:2];
 			r_burst <= u_burst;
-			r_cache <= (u_addr[23:22] != 2'b11);
+			r_cache <= (u_addr[26:22] != 5'b00011);
 			r_be    <= u_be;
 			r_wd    <= u_wdata;
 			r_first <= 1'b1;

@@ -86,6 +86,7 @@ module x68030_cpu
 	                           // is on this bus: every CpID 1-7 access is a bus error)
 	parameter FAST = 0,        // 1: main RAM and ROM reads through the native port and
 	                           // the memory controller's CPU port (fr_*)
+	parameter XMEM = 0,        // 1: $01000000-$07FFFFFF is memory (x68030_xmem; needs L2)
 	parameter L2 = 0           // 1: x68030_l2 between the native port and those requests,
 	                           // and the MMU's table searches in main RAM through them
 )
@@ -124,6 +125,15 @@ module x68030_cpu
 	output reg [15:0] fr_wdat,
 	input      [15:0] fr_rdat,
 	input             fr_ack,
+
+	// XMEM: a client port of the DDR3 (tvram_ddr xm_*)
+	output            xm_rd,
+	output            xm_we,
+	output     [28:0] xm_addr,
+	output     [63:0] xm_din,
+	output      [7:0] xm_be,
+	input     [127:0] xm_dout,
+	input             xm_done,
 
 	// observation
 	output     [31:0] dbg_pc,
@@ -174,6 +184,7 @@ wire [31:0] fast_addr, fast_wdata;
 wire  [2:0] fast_fc;
 wire  [3:0] fast_be;
 wire        fast_match, fast_ready;
+wire        fast_xmem = (XMEM != 0) && fast_addr[31:27] == 5'd0 && fast_addr[26:24] != 3'd0;
 reg         fvalid, flast;
 reg   [1:0] fword;
 reg  [31:0] frdata;
@@ -196,7 +207,7 @@ ap030_top #(.USE_CE(1), .EC030(MMU ? 0 : 1), .COPRO(COPRO), .FAST_PORT(FAST), .F
 	.cdis_n(1'b1), .mmudis_n(1'b1), .refill_n(), .status_n(),
 	.fast_req(fast_req), .fast_addr(fast_addr), .fast_fc(fast_fc), .fast_rw(fast_rw),
 	.fast_ci(), .fast_burst(fast_burst), .fast_be(fast_be), .fast_wdata(fast_wdata),
-	.fast_match(fast_match), .fast_ready(p_ready),
+	.fast_match(fast_match), .fast_locked(fast_xmem), .fast_ready(p_ready),
 	.fast_valid(p_valid), .fast_last(p_last), .fast_word(p_word), .fast_rdata(p_rdata),
 	.dbg_pc(dbg_pc), .dbg_sr(), .dbg_state(), .dbg_inst(),
 	.tm_pop(), .tm_md(), .tm_ir(), .tm_q(), .tm_qn(), .tm_scan(), .tm_flush(),
@@ -228,9 +239,10 @@ always @(posedge clk)
 	else if (sys_ce & ~as_n & eab[23]) ovl <= 1'b0;
 
 assign fast_match = (FAST != 0) && !ovl && (fast_fc != 3'b111) &&
-                    (HIGH_BERR == 0 || fast_addr[31:24] == 8'h00) &&
-                    (fast_addr[23:22] != 2'b11 ||                        // main RAM
-                     (fast_addr[23:20] == 4'hF && fast_rw));             // ROM, reads
+                    (fast_xmem ||
+                     (HIGH_BERR == 0 || fast_addr[31:24] == 8'h00) &&
+                     (fast_addr[23:22] != 2'b11 ||                       // main RAM
+                      (fast_addr[23:20] == 4'hF && fast_rw)));           // ROM, reads
 assign fast_ready = (st == S_FRDY);
 
 // What the states below serve: the native port itself, or what x68030_l2
@@ -242,14 +254,35 @@ wire  [3:0] m_be;
 wire [31:0] m_wdata;
 generate if (L2 != 0) begin : g_l2
 	reg l_we;                                  // the processor's own bus writes, once each
+	// above 16 MB the requests go to x68030_xmem; there is one at a time, and
+	// d_addr stays until the next
+	wire        d_req, x_ready, x_valid, x_last;
+	wire [26:0] d_addr;
+	wire  [1:0] x_word;
+	wire [31:0] x_rdata;
+	wire        d_x = (XMEM != 0) & (d_addr[26:24] != 3'd0);
+	assign m_req  = d_req & ~d_x;
+	assign m_addr = d_addr[23:0];
+	if (XMEM != 0) begin : g_x
+		x68030_xmem xmem (
+			.clk(clk), .reset_n(reset_n),
+			.req(d_req & d_x), .rw(m_rw), .burst(m_burst), .addr(d_addr), .be(m_be), .wdata(m_wdata), .ce(m_ce),
+			.ready(x_ready), .valid(x_valid), .last(x_last), .word(x_word), .rdata(x_rdata),
+			.x_rd(xm_rd), .x_we(xm_we), .x_addr(xm_addr), .x_din(xm_din), .x_be(xm_be), .x_dout(xm_dout), .x_done(xm_done)
+		);
+	end else begin : g_nx
+		assign {x_ready, x_valid, x_last, x_word, x_rdata} = 37'd0;
+		assign xm_rd = 1'b0; assign xm_we = 1'b0; assign xm_addr = 29'd0; assign xm_din = 64'd0; assign xm_be = 8'd0;
+	end
 	always @(posedge clk) l_we <= ~as_n & ~rw_n;
 	x68030_l2 l2 (
 		.clk(clk), .reset_n(reset_n), .cpu_ce(cpu_ce),
-		.u_req(fast_req), .u_rw(fast_rw), .u_burst(fast_burst), .u_addr(fast_addr[23:0]),
+		.u_req(fast_req), .u_rw(fast_rw), .u_burst(fast_burst), .u_addr({fast_xmem ? fast_addr[26:24] : 3'd0, fast_addr[23:0]}),
 		.u_be(fast_be), .u_wdata(fast_wdata), .u_ready(p_ready),
 		.u_valid(p_valid), .u_last(p_last), .u_word(p_word), .u_rdata(p_rdata),
-		.d_req(m_req), .d_rw(m_rw), .d_burst(m_burst), .d_addr(m_addr), .d_be(m_be), .d_wdata(m_wdata),
-		.d_ce(m_ce), .d_ready(fast_ready), .d_valid(fvalid), .d_last(flast), .d_word(fword), .d_rdata(frdata),
+		.d_req(d_req), .d_rw(m_rw), .d_burst(m_burst), .d_addr(d_addr), .d_be(m_be), .d_wdata(m_wdata),
+		.d_ce(m_ce), .d_ready(d_x ? x_ready : fast_ready), .d_valid(d_x ? x_valid : fvalid), .d_last(d_x ? x_last : flast),
+		.d_word(d_x ? x_word : fword), .d_rdata(d_x ? x_rdata : frdata),
 		.inv_a(snp_we), .inv_a_addr(snp_a[23:4]),
 		.inv_b(~as_n & ~rw_n & ~l_we), .inv_b_addr(eab[23:4])
 	);
@@ -257,6 +290,7 @@ end else begin : g_no_l2
 	assign m_req = fast_req;   assign m_rw = fast_rw;       assign m_burst = fast_burst;
 	assign m_addr = fast_addr[23:0]; assign m_be = fast_be; assign m_wdata = fast_wdata;
 	assign m_ce = cpu_ce;
+	assign xm_rd = 1'b0; assign xm_we = 1'b0; assign xm_addr = 29'd0; assign xm_din = 64'd0; assign xm_be = 8'd0;
 	assign p_ready = fast_ready; assign p_valid = fvalid;   assign p_last = flast;
 	assign p_word = fword;       assign p_rdata = frdata;
 end endgenerate

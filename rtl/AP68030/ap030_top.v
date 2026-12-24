@@ -95,6 +95,7 @@ module ap030_top
 	output      [3:0] fast_be,
 	output     [31:0] fast_wdata,
 	input             fast_match, fast_ready,
+	input             fast_locked,   // with fast_match: atomic operations too
 	input             fast_valid, fast_last,
 	input       [1:0] fast_word,
 	input      [31:0] fast_rdata,
@@ -258,7 +259,7 @@ ap030_memsys #(.FAST_PORT(FAST_PORT), .FAST_TABLE(FAST_TABLE), .EC030(EC030)) me
 	.bg_n_o(bg_n), .bus_granted(),
 	.fast_req(fast_req), .fast_addr(fast_addr), .fast_fc(fast_fc), .fast_rw(fast_rw),
 	.fast_ci(fast_ci), .fast_burst(fast_burst), .fast_be(fast_be), .fast_wdata(fast_wdata),
-	.fast_match(fast_match), .fast_ready(fast_ready), .fast_valid(fast_valid),
+	.fast_match(fast_match), .fast_locked(fast_locked), .fast_ready(fast_ready), .fast_valid(fast_valid),
 	.fast_last(fast_last), .fast_word(fast_word), .fast_rdata(fast_rdata)
 );
 

@@ -128,6 +128,7 @@ module ap030_memsys
 	output      [3:0] fast_be,
 	output     [31:0] fast_wdata,
 	input             fast_match, fast_ready,
+	input             fast_locked,
 	input             fast_valid, fast_last,
 	input       [1:0] fast_word,
 	input      [31:0] fast_rdata,
@@ -286,9 +287,10 @@ reg         rmw_open;
 // Select the native route only for ordinary translated RAM transfers.
 // Atomic RMW and table walks retain pin-bus locking and fault semantics.
 // (FAST_TABLE: a table search has no such partner on the X68000 bus, and
-// fast_match only passes addresses that cannot fault.)
+// fast_match only passes addresses that cannot fault. fast_locked: atomic
+// operations too, for memory that no other bus master reaches.)
 wire native_sel = FAST_PORT && fast_match &&
-                  ((b_kind == `BK_DATA && !b_rmc) || (FAST_TABLE != 0 && b_kind == `BK_TABLE));
+                  ((b_kind == `BK_DATA && (!b_rmc || fast_locked)) || (FAST_TABLE != 0 && b_kind == `BK_TABLE));
 reg native_active, native_first;
 wire pin_ack, pin_busy, pin_done, pin_berr, pin_avec, pin_ciin, pin_fill, pin_idle;
 wire [31:0] pin_rdata, pin_fill_data;

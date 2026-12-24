@@ -77,6 +77,12 @@ localparam NIC030 = 1;
 `else
 localparam NIC030 = 0;
 `endif
+// ... and X68030_XMEM, 112 MB of memory above the first 16 MB, in the DDR3
+`ifdef X68030_XMEM
+localparam XMEM030 = 1;
+`else
+localparam XMEM030 = 0;
+`endif
 
 parameter CONF_STR = {
 `ifdef X68030
@@ -788,7 +794,7 @@ wire [1:0] cpu030_speed = (status[79:78] == 2'd0) ? 2'd2 :
                           (status[79:78] == 2'd1) ? 2'd3 :
                           (status[79:78] == 2'd2) ? 2'd1 : 2'd0;
 
-X68K_top #(.CPU030(CPU030), .MMU030(MMU030), .NIC030(NIC030)) X68K_top
+X68K_top #(.CPU030(CPU030), .MMU030(MMU030), .NIC030(NIC030), .XMEM030(XMEM030)) X68K_top
 (
 	.ramclk     (clk_ram),
 	.sysclk     (clk_sys),

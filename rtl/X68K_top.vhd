@@ -14,7 +14,8 @@ generic(
 	USE_XDF		:integer	:=2;			--dual: both D88 and XDF/DIM disk emulators
 	CPU030		:integer	:=0;			--1: X68030 (AP68030 in place of fx68k)
 	MMU030		:integer	:=0;			--1: X68030 with the MC68030's MMU, for NetBSD (needs CPU030)
-	NIC030		:integer	:=0				--1: the Nereid's Ethernet (needs MMU030 and the macro X68030_NIC)
+	NIC030		:integer	:=0;			--1: the Nereid's Ethernet (needs MMU030 and the macro X68030_NIC)
+	XMEM030		:integer	:=0				--1: memory at $01000000-$07FFFFFF (needs MMU030 and the macro X68030_XMEM)
 );
 port(
 	ramclk	:in std_logic;
@@ -241,6 +242,12 @@ signal	nic_maddr	:std_logic_vector(28 downto 0);
 signal	nic_mrd,nic_mwe,nic_mdone	:std_logic;
 signal	nic_mdin,nic_mdout	:std_logic_vector(63 downto 0);
 signal	nic_mbe		:std_logic_vector(7 downto 0);
+-- the memory above 16 MB (XMEM030)
+signal	xm_addr		:std_logic_vector(28 downto 0);
+signal	xm_rd,xm_we,xm_done	:std_logic;
+signal	xm_din		:std_logic_vector(63 downto 0);
+signal	xm_be		:std_logic_vector(7 downto 0);
+signal	xm_dout		:std_logic_vector(127 downto 0);
 signal	mpu_as			:std_logic;
 signal	mpu_udsn			:std_logic;
 signal	mpu_ldsn			:std_logic;
@@ -966,6 +973,7 @@ component x68030_cpu
 	generic(
 		HIGH_BERR : integer := 0;
 		L2 : integer := 0;
+		XMEM : integer := 0;
 		MMU       : integer := 0;
 		FAST      : integer := 0
 	);
@@ -998,6 +1006,13 @@ component x68030_cpu
 		fr_wdat     : out std_logic_vector(15 downto 0);
 		fr_rdat     : in  std_logic_vector(15 downto 0);
 		fr_ack      : in  std_logic;
+		xm_rd       : out std_logic;
+		xm_we       : out std_logic;
+		xm_addr     : out std_logic_vector(28 downto 0);
+		xm_din      : out std_logic_vector(63 downto 0);
+		xm_be       : out std_logic_vector(7 downto 0);
+		xm_dout     : in  std_logic_vector(127 downto 0);
+		xm_done     : in  std_logic;
 		dbg_pc      : out std_logic_vector(31 downto 0);
 		dbg_vbr     : out std_logic_vector(31 downto 0);
 		dbg_cacr    : out std_logic_vector(31 downto 0);
@@ -1290,6 +1305,13 @@ port(
 	nic_be            : in  std_logic_vector(7 downto 0);
 	nic_dout          : out std_logic_vector(63 downto 0);
 	nic_done          : out std_logic;
+	xm_rd             : in  std_logic;
+	xm_we             : in  std_logic;
+	xm_addr           : in  std_logic_vector(28 downto 0);
+	xm_din            : in  std_logic_vector(63 downto 0);
+	xm_be             : in  std_logic_vector(7 downto 0);
+	xm_dout           : out std_logic_vector(127 downto 0);
+	xm_done           : out std_logic;
 	DDRAM_CLK         : out std_logic;
 	DDRAM_BURSTCNT    : out std_logic_vector(7 downto 0);
 	DDRAM_ADDR        : out std_logic_vector(28 downto 0);
@@ -3044,6 +3066,11 @@ begin
 	);
 	
 	G68000: if CPU030 = 0 generate
+	xm_rd<='0';
+	xm_we<='0';
+	xm_addr<=(others=>'0');
+	xm_din<=(others=>'0');
+	xm_be<=(others=>'0');
 	MPU : fx68k port map(
 		clk      => sysclk,
 		HALTn    => '1',
@@ -3079,6 +3106,7 @@ begin
 		HIGH_BERR => 0,
 		MMU       => MMU030,
 		L2        => MMU030,	-- x68030_l2: NetBSD's working set is far larger than the 68030's caches
+		XMEM      => XMEM030,
 		FAST      => 1
 	) port map(
 		clk         => sysclk,
@@ -3109,6 +3137,13 @@ begin
 		fr_wdat     => fr_wdat,
 		fr_rdat     => mem_ram_rdat,
 		fr_ack      => mem_ram_ack,
+		xm_rd       => xm_rd,
+		xm_we       => xm_we,
+		xm_addr     => xm_addr,
+		xm_din      => xm_din,
+		xm_be       => xm_be,
+		xm_dout     => xm_dout,
+		xm_done     => xm_done,
 		dbg_pc      => open,
 		dbg_vbr     => open,
 		dbg_cacr    => open,
@@ -3634,6 +3669,13 @@ begin
 		nic_be            => nic_mbe,
 		nic_dout          => nic_mdout,
 		nic_done          => nic_mdone,
+		xm_rd             => xm_rd,
+		xm_we             => xm_we,
+		xm_addr           => xm_addr,
+		xm_din            => xm_din,
+		xm_be             => xm_be,
+		xm_dout           => xm_dout,
+		xm_done           => xm_done,
 		DDRAM_CLK         => DDRAM_CLK,
 		DDRAM_BURSTCNT    => DDRAM_BURSTCNT,
 		DDRAM_ADDR        => DDRAM_ADDR,

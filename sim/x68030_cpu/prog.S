@@ -130,7 +130,7 @@ start:
 2:      cmp.l   #1,(%a4)
         bne     fail4
         | A31-A24 are not decoded: the 16 MB repeat (no bus error)
-        move.l  #0x13572468,0x01003100  | RAM through mirrors
+        move.l  #0x13572468,0x09003100  | RAM through mirrors ($01000000 up can be memory: XMEM)
         cmp.l   #0x13572468,0x00003100
         bne     fail4
         move.l  #0x2468ACE0,0x00003104

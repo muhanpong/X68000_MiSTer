@@ -16,10 +16,12 @@ static std::map<uint32_t, std::deque<std::pair<uint64_t, uint32_t>>> past;   // 
 static uint32_t init(uint32_t a) { return a * 0x9E3779B1u ^ 0x5A5A1234u; }
 static uint32_t rd(std::map<uint32_t, uint32_t> &m, uint32_t a) { auto i = m.find(a); return i == m.end() ? init(a) : i->second; }
 static uint32_t merge(uint32_t o, uint32_t n, int be) { for (int b = 0; b < 4; b++) if (be >> b & 1) { uint32_t k = 0xFFu << 8 * b; o = (o & ~k) | (n & k); } return o; }
-static uint32_t addr() {                                  // longword address: few lines, many tags, some ROM
+static uint32_t addr() {                                  // longword address: few lines, many tags, some ROM, some above 16 MB
 	uint32_t line = rnd() % 6 * 0x155 & 0x3FF, tag = rnd() % 5 == 0 ? 0x3C0 | (rnd() & 3) : (rnd() % 4 * 0xBB) & 0x2FF;
+	if (rnd() % 3 == 0) tag = (tag & ~0x300u) | (rnd() & 3) << 8 | (1 + rnd() % 7) << 10;
 	return tag << 12 | line << 2 | (rnd() & 3);
 }
+static bool rom(uint32_t x) { return (x >> 20) == 3; }
 int main(int argc, char **argv) {
 	int speed = argc > 1 ? atoi(argv[1]) : 3; long want = argc > 2 ? atol(argv[2]) : 300000; seed = argc > 3 ? atol(argv[3]) : 12345;
 	const unsigned every = argc > 4 ? atoi(argv[4]) : 12;     // another master's write: one free clock in this many
@@ -42,7 +44,7 @@ int main(int argc, char **argv) {
 		}
 		// a new request, held until taken
 		if (!act && !t->u_req && rnd() % 3) {
-			a = addr(); rw = rnd() % 4 != 0; if ((a >> 20) == 3) rw = true; burst = rw && rnd() % 3;
+			a = addr(); rw = rnd() % 4 != 0; if (rom(a)) rw = true; burst = rw && rnd() % 3;
 			t->u_req = 1; t->u_rw = rw; t->u_burst = burst; t->u_addr = a << 2 | (rnd() & 3);
 			t->u_be = rw ? 15 : 1 + rnd() % 15; t->u_wdata = rnd() ^ rnd() << 16;
 		}
@@ -50,7 +52,7 @@ int main(int argc, char **argv) {
 		t->inv_a = ia; t->inv_b = ib; t->inv_a_addr = t->inv_b_addr = iaa >> 2; ia = ib = false;
 		if (ds == 0 && rnd() % every == 0) {
 			uint32_t x = addr(); bool pend = !t->u_req && act && !rw && x == a;
-			if ((x >> 20) != 3 && !pend && !(t->d_req && !t->d_rw && t->d_addr >> 2 == x)) {
+			if (!rom(x) && !pend && !(t->d_req && !t->d_rw && t->d_addr >> 2 == x)) {
 				uint32_t v = rnd() ^ rnd() << 16; auto &h = past[x]; h.push_back({T, rd(gold, x)}); if (h.size() > 64) h.pop_front(); gold[x] = mem[x] = v;
 				iaa = x; (rnd() & 1 ? ia : ib) = true; drops++;
 			}

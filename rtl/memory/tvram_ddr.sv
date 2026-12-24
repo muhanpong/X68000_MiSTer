@@ -51,6 +51,16 @@ module tvram_ddr #(
 	output logic [63:0] nic_dout,
 	output logic        nic_done,
 
+	// one more, the same way, before that one (X68030_XMEM: x68030_xmem):
+	// a read is two words from an even address
+	input  logic [28:0] xm_addr,
+	input  logic        xm_rd,
+	input  logic        xm_we,
+	input  logic [63:0] xm_din,
+	input  logic [7:0]  xm_be,
+	output logic [127:0] xm_dout,
+	output logic        xm_done,
+
 	output logic        DDRAM_CLK,
 	output logic [7:0]  DDRAM_BURSTCNT,
 	output logic [28:0] DDRAM_ADDR,
@@ -65,7 +75,11 @@ module tvram_ddr #(
 
 	localparam logic [28:0] DDR_BASE = 29'h06000000;
 
+`ifdef X68030_XMEM
+	typedef enum logic [4:0] {
+`else
 	typedef enum logic [3:0] {
+`endif
 		S_RESET,
 		S_IDLE,
 		S_VID_CMD,
@@ -83,6 +97,11 @@ module tvram_ddr #(
 		, S_NIC_RD_CMD,
 		S_NIC_RD_DATA,
 		S_NIC_WR_CMD
+`endif
+`ifdef X68030_XMEM
+		, S_XM_RD_CMD,
+		S_XM_RD_DATA,
+		S_XM_WR_CMD
 `endif
 	} state_t;
 
@@ -204,6 +223,12 @@ module tvram_ddr #(
 	assign nic_dout = 64'd0;
 	assign nic_done = 1'b0;
 `endif
+`ifdef X68030_XMEM
+	logic xm_second = 1'b0;
+`else
+	assign xm_dout = 128'd0;
+	assign xm_done = 1'b0;
+`endif
 
 	always_ff @(posedge rclk) begin
 		rst_s0 <= rst_n;
@@ -227,7 +252,13 @@ module tvram_ddr #(
 `ifdef X68030_NIC
 			nic_done       <= 1'b0;
 `endif
+`ifdef X68030_XMEM
+			xm_done        <= 1'b0;
+`endif
 		end else begin
+`ifdef X68030_XMEM
+			if (!xm_rd && !xm_we) xm_done <= 1'b0;
+`endif
 `ifdef X68030_NIC
 			if (!nic_rd && !nic_we) nic_done <= 1'b0;
 `endif
@@ -322,6 +353,18 @@ module tvram_ddr #(
 					if (t0_valid && t0_tag[9:0] == cpu_addr[17:8]) t0_valid <= 1'b0;
 					if (t1_valid && t1_tag[9:0] == cpu_addr[17:8]) t1_valid <= 1'b0;
 				end
+`ifdef X68030_XMEM
+				else if (!xm_done && (xm_rd || xm_we)) begin
+					DDRAM_ADDR     <= xm_addr;
+					DDRAM_BURSTCNT <= xm_rd ? 8'd2 : 8'd1;
+					DDRAM_DIN      <= xm_din;
+					DDRAM_BE       <= xm_rd ? 8'hff : xm_be;
+					DDRAM_RD       <= xm_rd;
+					DDRAM_WE       <= !xm_rd;
+					xm_second      <= 1'b0;
+					state           <= xm_rd ? S_XM_RD_CMD : S_XM_WR_CMD;
+				end
+`endif
 `ifdef X68030_NIC
 				else if (!nic_done && (nic_rd || nic_we)) begin
 					DDRAM_ADDR     <= nic_addr;
@@ -334,6 +377,34 @@ module tvram_ddr #(
 				end
 `endif
 			end
+
+`ifdef X68030_XMEM
+			S_XM_RD_CMD: begin
+				if (!DDRAM_BUSY) begin
+					DDRAM_RD <= 1'b0;
+					state    <= S_XM_RD_DATA;
+				end
+			end
+
+			S_XM_RD_DATA: begin
+				if (dout_ready) begin
+					xm_dout   <= {dout, xm_dout[127:64]};
+					xm_second <= 1'b1;
+					if (xm_second) begin
+						xm_done <= 1'b1;
+						state   <= S_IDLE;
+					end
+				end
+			end
+
+			S_XM_WR_CMD: begin
+				if (!DDRAM_BUSY) begin
+					DDRAM_WE <= 1'b0;
+					xm_done  <= 1'b1;
+					state    <= S_IDLE;
+				end
+			end
+`endif
 
 `ifdef X68030_NIC
 			S_NIC_RD_CMD: begin
