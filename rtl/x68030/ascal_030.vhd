@@ -8,7 +8,8 @@
 -- works them out in the clock that uses them. In the polyphase filters the
 -- register after the sum holds the sum (o_h_poly_sum, o_v_poly_sum) and the
 -- clamp to 0..255 follows it; the original does both before it, in the clock
--- that also leaves the DSP blocks. The outputs are the same on
+-- that also leaves the DSP blocks. The horizontal divider's two steps a clock
+-- are worked out side by side (div_2steps). The outputs are the same on
 -- every clock for a fixed output format (sim/ascal/run.sh); when the format
 -- changes, the line in progress can end a clock later.
 --------------------------------------------------------------------------------
@@ -566,6 +567,7 @@ ARCHITECTURE rtl OF ascal IS
 
 	SIGNAL o_vpe : std_logic;
 	SIGNAL o_div : arr_div(0 TO 2); --uint12;
+	SIGNAL o_hsize3 : natural RANGE 0 TO 3*4095; -- X68030: 3*o_hsize
 	SIGNAL o_dir : arr_frac(0 TO 2);
 	ATTRIBUTE ramstyle OF o_div, o_dir : SIGNAL IS "logic"; -- avoid blockram shift register
 	SIGNAL o_vdivi : unsigned(12 DOWNTO 0);
@@ -2578,22 +2580,44 @@ BEGIN
 	HSCAL:PROCESS(o_clk) IS
 		VARIABLE div_v : unsigned(20 DOWNTO 0);
 		VARIABLE dir_v : unsigned(11 DOWNTO 0);
+
+		-- X68030: two steps of the non-restoring divider side by side. The first
+		-- takes 2*w*hsize off a positive remainder or adds it to a negative one
+		-- (neg), the second w*hsize by the sign that leaves: together 3*w*hsize,
+		-- or w*hsize when the sign has changed.
+		PROCEDURE div_2steps(VARIABLE div : INOUT unsigned(20 DOWNTO 0);
+									VARIABLE dir : INOUT unsigned(11 DOWNTO 0);
+									neg : IN std_logic;
+									hsize, hsize3, w, n : IN natural) IS
+			VARIABLE a_v,b1_v,b3_v : unsigned(20 DOWNTO 0);
+		BEGIN
+			IF neg='0' THEN
+				a_v :=div-to_unsigned(hsize*2*w,21);
+				b1_v:=div-to_unsigned(hsize*w,21);
+				b3_v:=div-to_unsigned(hsize3*w,21);
+			ELSE
+				a_v :=div+to_unsigned(hsize*2*w,21);
+				b1_v:=div+to_unsigned(hsize*w,21);
+				b3_v:=div+to_unsigned(hsize3*w,21);
+			END IF;
+			dir(n):=NOT a_v(20);
+			IF a_v(20)=neg THEN
+				div:=b3_v;
+			ELSE
+				div:=b1_v;
+			END IF;
+			dir(n-1):=NOT div(20);
+		END PROCEDURE;
 	BEGIN
 		IF rising_edge(o_clk) THEN
+			o_hsize3<=3*o_hsize;
+
 			-- Pipeline signals
 			-----------------------------------
 			-- Pipelined 8 bits non-restoring divider. Cycle 1
 			dir_v:=x"000";
 			div_v:=to_unsigned(o_hacc * 256,21);
-
-			div_v:=div_v-to_unsigned(o_hsize*256,21);
-			dir_v(11):=NOT div_v(20);
-			IF div_v(20)='0' THEN
-				div_v:=div_v-to_unsigned(o_hsize*128,21);
-			ELSE
-				div_v:=div_v+to_unsigned(o_hsize*128,21);
-			END IF;
-			dir_v(10):=NOT div_v(20);
+			div_2steps(div_v,dir_v,'0',o_hsize,o_hsize3,128,11);
 
 			o_div(0)<=div_v;
 			o_dir(0)<=dir_v;
@@ -2601,19 +2625,7 @@ BEGIN
 			-- Cycle 2
 			div_v:=o_div(0);
 			dir_v:=o_dir(0);
-			IF div_v(20)='0' THEN
-				div_v:=div_v-to_unsigned(o_hsize*64,21);
-			ELSE
-				div_v:=div_v+to_unsigned(o_hsize*64,21);
-			END IF;
-			dir_v( 9):=NOT div_v(20);
-
-			IF div_v(20)='0' THEN
-				div_v:=div_v-to_unsigned(o_hsize*32,21);
-			ELSE
-				div_v:=div_v+to_unsigned(o_hsize*32,21);
-			END IF;
-			dir_v( 8):=NOT div_v(20);
+			div_2steps(div_v,dir_v,o_div(0)(20),o_hsize,o_hsize3,32,9);
 
 			o_div(1)<=div_v;
 			o_dir(1)<=dir_v;
@@ -2622,19 +2634,7 @@ BEGIN
 			div_v:=o_div(1);
 			dir_v:=o_dir(1);
 			IF FRAC>4 THEN
-				IF div_v(20)='0' THEN
-					div_v:=div_v-to_unsigned(o_hsize*16,21);
-				ELSE
-					div_v:=div_v+to_unsigned(o_hsize*16,21);
-				END IF;
-				dir_v(7):=NOT div_v(20);
-
-				IF div_v(20)='0' THEN
-					div_v:=div_v-to_unsigned(o_hsize*8,21);
-				ELSE
-					div_v:=div_v+to_unsigned(o_hsize*8,21);
-				END IF;
-				dir_v(6):=NOT div_v(20);
+				div_2steps(div_v,dir_v,o_div(1)(20),o_hsize,o_hsize3,8,7);
 			END IF;
 			o_div(2)<=div_v;
 			o_dir(2)<=dir_v;
@@ -2642,19 +2642,7 @@ BEGIN
 			div_v:=o_div(2);
 			dir_v:=o_dir(2);
 			IF FRAC>6 THEN
-				IF div_v(20)='0' THEN
-					div_v:=div_v-to_unsigned(o_hsize*4,21);
-				ELSE
-					div_v:=div_v+to_unsigned(o_hsize*4,21);
-				END IF;
-				dir_v(5):=NOT div_v(20);
-
-				IF div_v(20)='0' THEN
-					div_v:=div_v-to_unsigned(o_hsize*2,21);
-				ELSE
-					div_v:=div_v+to_unsigned(o_hsize*2,21);
-				END IF;
-				dir_v(4):=NOT div_v(20);
+				div_2steps(div_v,dir_v,o_div(2)(20),o_hsize,o_hsize3,2,5);
 			END IF;
 
 			-----------------------------------
