@@ -49,4 +49,6 @@ byte packets, a 3 MB download and a 1 MB upload compared, a change of the
 MiSTer's address, the MiSTer's own DHCP client on the TAP interface, an
 address set by hand in the guest, and that no frame
 reaches the network from another MAC than the MiSTer's: 17 checks, all pass,
-also with the ARM program under qemu-user. Not tried yet: a real access point.
+also with the ARM program under qemu-user. On a MiSTer on Wi-Fi
+(25 December 2026, reported by the user) NetBSD 10.2 on the X68030MMU build gets
+its address by DHCP through it; speed and long use are not measured.
