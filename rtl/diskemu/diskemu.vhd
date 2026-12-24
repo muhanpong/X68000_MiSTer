@@ -17,7 +17,7 @@ generic(
 	SCSI0			:integer	:=0;
 	-- 1 (X68030 MMU build): the SCSI disks have LUN 0 only (see sasidev)
 	LUN0_ONLY		:integer	:=0;
-	-- 1 (X68030 builds): each slot's own image size, from mist_slotsize; 0:
+	-- 1 (every build): each slot's own image size, from mist_slotsize; 0:
 	-- mist_imgsize, the size of the image mounted last, whichever slot it is in
 	SLOTSIZE		:integer	:=0
 );

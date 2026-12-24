@@ -503,7 +503,7 @@ reg [7:0] disk_present = 0;      // Track which drives have a mounted disk
 reg [7:0] post_reset_mount = 0;  // 1-cycle remount pulse for XDF after reset
 // Each slot's own image size: img_size is that of the image mounted last, and
 // the remount after a reset gave it to every slot (a hard disk then had the
-// size of the SRAM file).  X68030 builds only; diskemu's SLOTSIZE.
+// size of the SRAM file).  See diskemu's SLOTSIZE.
 reg [31:0] slot_size[8] = '{8{32'd0}};
 assign fdd_eject_d[0] = |mount_count[0][23:16] || |fdd_eject_count[0];
 assign fdd_eject_d[1] = |mount_count[1][23:16] || |fdd_eject_count[1];
@@ -868,10 +868,8 @@ X68K_top #(.CPU030(CPU030), .MMU030(MMU030), .NIC030(NIC030), .XMEM030(XMEM030))
 	.mist_mounted(img_mounted_d | post_reset_mount),
 	.mist_readonly(img_readonly),
 	.mist_imgsize(img_size),
-`ifdef X68030
 	.mist_slotsize({slot_size[7], slot_size[6], slot_size[5], slot_size[4],
 	                31'd0, disk_present[3], slot_size[2], slot_size[1], slot_size[0]}),
-`endif
 
 	.mist_lba(sd_lba),
 	.mist_rd(sd_rd),

@@ -6,7 +6,7 @@
 # at start, the core is reset, and each disk is asked for its capacity over
 # its SCSI bus; the XDF circuit's idea of the floppy is read inside it.
 # usage: run.sh        both settings of diskemu's SLOTSIZE
-#   SLOTSIZE 1 (the X68030 builds) must pass; SLOTSIZE 0 (the X68000 build)
+#   SLOTSIZE 1 (every build) must pass; SLOTSIZE 0 (the original circuit)
 #   must show the wrong sizes, which proves that the bench can see them.
 # Needs ghdl (with synth), verilator 5.x, python3.  Build files go to build/.
 set -e
