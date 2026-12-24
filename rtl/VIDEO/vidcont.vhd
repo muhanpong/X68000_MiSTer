@@ -212,6 +212,9 @@ signal	cur_taddrh	:std_logic_vector(arange-9 downto 0);
 
 signal	haddr	:std_logic_vector(9 downto 0);
 signal	vaddr   :std_logic_vector(9 downto 0);
+signal	spr_vaddr	:std_logic_vector(9 downto 0);	-- vaddr for the sprite layer's line number
+signal	spr_vaddrmod:std_logic_vector(9 downto 0);
+signal	addry_c	:std_logic_vector(9 downto 0);
 signal	raster  :std_logic_vector(9 downto 0);
 
 signal	haddrmod:std_logic_vector(9 downto 0);
@@ -514,19 +517,34 @@ begin
 	                resize(unsigned(sp_vdisp), 10);
 	spr_y_adj_c  <= vvbgn_mod_u - bg_vstart_u;
 
-	-- With spr_y_reg the offset is a clock late. sprregs changes sp_vdisp only
-	-- at hcomp, the edge that also starts spritec's line, and spritec does not
-	-- use the line number at the next edge: its sprite search compares from the
-	-- second edge on, and the background's read at the first edge is for the
-	-- previous line's last column (511), which this line writes again at its end.
+	spr_y_adj_u  <= spr_y_adj_c;
+
+	-- With spr_y_reg the sprite layer's line number (addry) is a register,
+	-- loaded from the value vaddr takes at the same edge, so that it changes
+	-- together with vaddr. What else goes into it is a clock late: the video
+	-- mode, and sp_vdisp. sprregs changes that one only at hcomp, the edge
+	-- that also starts spritec's line, and spritec does not use the line
+	-- number at the next edge: its sprite search compares from the second edge
+	-- on, and the background's read at the first edge is for the previous
+	-- line's last column (511), which this line writes again at its end.
 	spr_y_direct : if spr_y_reg=0 generate
-		spr_y_adj_u <= spr_y_adj_c;
+		spr_vaddr    <= vaddr;
+		spr_vaddrmod <= vaddrmod;
+		addry        <= addry_c;
 	end generate;
-	spr_y_late : if spr_y_reg/=0 generate
+	spr_y_ahead : if spr_y_reg/=0 generate
+		-- as in the process that has vaddr
+		spr_vaddr    <= (others=>'0')      when rstn='0' or vpstart='1' else
+		                vaddr+"0000000001" when hcomp='1' and vblank='0' else
+		                vaddr;
+		spr_vaddrmod <= '0' & spr_vaddr(9 downto 1)  when double_scan='1' else
+		                spr_vaddr(8 downto 0) & field when (vres='1' and vd1='0' and hfreq='0') or
+		                                                   (vres='1' and vd1='1' and hfreq='1') else
+		                spr_vaddr;
 		process(vidclk)begin
 			if rising_edge(vidclk) then
-				if(vid_ce = '1')then
-					spr_y_adj_u <= spr_y_adj_c;
+				if(rstn='0' or vid_ce='1')then
+					addry <= addry_c;
 				end if;
 			end if;
 		end process;
@@ -1174,9 +1192,9 @@ g80_ddat<=	g1_rdat( 7 downto 4) & g0_rdat( 3 downto 0);
 
 	
 	addrx<=std_logic_vector(unsigned(haddrmod(9 downto 0)) + spr_x_adj_u);
-	addry<=std_logic_vector(unsigned('0' & vaddrmod(9 downto 1)) + unsigned('0' & std_logic_vector(spr_y_adj_u(9 downto 1)))) when (sprite_double='1') else
+	addry_c<=std_logic_vector(unsigned('0' & spr_vaddrmod(9 downto 1)) + unsigned('0' & std_logic_vector(spr_y_adj_u(9 downto 1)))) when (sprite_double='1') else
 
-	       std_logic_vector(unsigned(vaddrmod(9 downto 0)) + spr_y_adj_u + 1) when
+	       std_logic_vector(unsigned(spr_vaddrmod(9 downto 0)) + spr_y_adj_u + 1) when
 	         (((hres="00" and vres='1' and hfreq='1' and sp_vres='0') or
                  (hres="00" and vres='1' and hfreq='1' and
                   sp_vres='1' and sp_lh='0') or
@@ -1191,12 +1209,12 @@ g80_ddat<=	g1_rdat( 7 downto 4) & g0_rdat( 3 downto 0);
 	       -- field=1 gives odd linenum (odd PCG rows).
 	       -- The +1 offset shifts rows to the wrong field: remove it.
 	       -- VD='01' -> vd1=VD(1)='0' for 512-line interlaced at 15 kHz.
-	       std_logic_vector(unsigned(vaddrmod(9 downto 0)) + spr_y_adj_u) when
+	       std_logic_vector(unsigned(spr_vaddrmod(9 downto 0)) + spr_y_adj_u) when
 	         (hres(0)='1' and hfreq='0' and vres='1' and vd1='0') else
-	       std_logic_vector(unsigned(vaddrmod(9 downto 0)) + spr_y_adj_u + 1) when
+	       std_logic_vector(unsigned(spr_vaddrmod(9 downto 0)) + spr_y_adj_u + 1) when
 	         (hres(0)='1' and hfreq='0') else
-	       std_logic_vector(unsigned(vaddr) + (spr_y_adj_u sll 1)) when (double_scan='1' and sp_vres='1') else
-	       std_logic_vector(unsigned(vaddrmod(9 downto 0)) + spr_y_adj_u);
+	       std_logic_vector(unsigned(spr_vaddr) + (spr_y_adj_u sll 1)) when (double_scan='1' and sp_vres='1') else
+	       std_logic_vector(unsigned(spr_vaddrmod(9 downto 0)) + spr_y_adj_u);
 
 	tdoten<=	'0' when txten='0' else
 				'0' when tpalin=x"0000" else
