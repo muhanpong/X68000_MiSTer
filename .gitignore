@@ -39,5 +39,6 @@ c5_pin_model_dump.txt
 
 # X68030 testbench output
 sim/x68030_cpu/build/
+sim/x68030_l2/build/
 sim/x68030_scsi/build/
 sim/scc/build/
