@@ -16,7 +16,10 @@ generic(
 	-- two to an SD block)
 	SCSI0			:integer	:=0;
 	-- 1 (X68030 MMU build): the SCSI disks have LUN 0 only (see sasidev)
-	LUN0_ONLY		:integer	:=0
+	LUN0_ONLY		:integer	:=0;
+	-- 1 (X68030 builds): each slot's own image size, from mist_slotsize; 0:
+	-- mist_imgsize, the size of the image mounted last, whichever slot it is in
+	SLOTSIZE		:integer	:=0
 );
 port(
 
@@ -113,6 +116,7 @@ port(
 	mist_mounted	:in std_logic_vector(7 downto 0);	--SxSI4..2 & SRAM & HDD & FDD1 & FDD0
 	mist_readonly	:in std_logic_vector(7 downto 0);
 	mist_imgsize	:in std_logic_vector(63 downto 0);
+	mist_slotsize	:in std_logic_vector(255 downto 0)	:=(others=>'0');	--SLOTSIZE: 32 bits a slot
 
 	mist_lba		:out std_logic_vector(31 downto 0);
 	mist_rd		:out std_logic_vector(7 downto 0);
@@ -456,6 +460,12 @@ signal	sasi_lba		:std_logic_vector(31 downto 0);
 signal	sasi_sectaddr	:std_logic_vector(8 downto 0);
 signal	s0_idsel	:std_logic_vector(7 downto 0);
 signal	s0_cap		:std_logic_vector(63 downto 0);
+signal	slot_none	:std_logic_vector(7 downto 0);	-- the slot being mounted has no image
+signal	id0_cap		:std_logic_vector(63 downto 0);	-- the capacities in use
+signal	id2_cap		:std_logic_vector(63 downto 0);
+signal	id3_cap		:std_logic_vector(63 downto 0);
+signal	id4_cap		:std_logic_vector(63 downto 0);
+signal	id5_cap		:std_logic_vector(63 downto 0);
 signal	s0_lba		:std_logic_vector(31 downto 0);
 signal	s0_sectaddr	:std_logic_vector(8 downto 0);
 signal	s0_rdreq	:std_logic;
@@ -836,7 +846,7 @@ begin
 				sram_ldreq<='0';
 				sram_streq<='0';
 				if(mist_mounted(bit_fd0)='1' and lmount(bit_fd0)='0')then
-					if(mist_imgsize=x"00000000")then
+					if(slot_none(bit_fd0)='1')then
 						fdc_indiskb(0)<='0';
 					else
 						fdc_indiskb(0)<='0';
@@ -844,7 +854,7 @@ begin
 					end if;
 				end if;
 				if(mist_mounted(bit_fd1)='1' and lmount(bit_fd1)='0')then
-					if(mist_imgsize=x"00000000")then
+					if(slot_none(bit_fd1)='1')then
 						fdc_indiskb(1)<='0';
 					else
 						fdc_indiskb(1)<='0';
@@ -853,7 +863,7 @@ begin
 				end if;
 
 				if(mist_mounted(bit_sasi)='1' and lmount(bit_sasi)='0')then
-					if(mist_imgsize=x"00000000")then
+					if(slot_none(bit_sasi)='1')then
 						sasien<='0';
 					else
 						sasien<='1';
@@ -862,7 +872,7 @@ begin
 				end if;
 
 				if(mist_mounted(bit_sasi2)='1' and lmount(bit_sasi2)='0')then
-					if(mist_imgsize=x"00000000")then
+					if(slot_none(bit_sasi2)='1')then
 						sasien2<='0';
 					else
 						sasien2<='1';
@@ -871,7 +881,7 @@ begin
 				end if;
 
 				if(mist_mounted(bit_sasi3)='1' and lmount(bit_sasi3)='0')then
-					if(mist_imgsize=x"00000000")then
+					if(slot_none(bit_sasi3)='1')then
 						sasien3<='0';
 					else
 						sasien3<='1';
@@ -880,7 +890,7 @@ begin
 				end if;
 
 				if(mist_mounted(bit_sasi4)='1' and lmount(bit_sasi4)='0')then
-					if(mist_imgsize=x"00000000")then
+					if(slot_none(bit_sasi4)='1')then
 						sasien4<='0';
 					else
 						sasien4<='1';
@@ -889,7 +899,7 @@ begin
 				end if;
 
 				if(mist_mounted(bit_sasi5)='1' and lmount(bit_sasi5)='0')then
-					if(mist_imgsize=x"00000000")then
+					if(slot_none(bit_sasi5)='1')then
 						sasien5<='0';
 					else
 						sasien5<='1';
@@ -898,7 +908,7 @@ begin
 				end if;
 
 				if(mist_mounted(bit_sram)='1' and lmount(bit_sram)='0')then
-					if(mist_imgsize=x"00000000")then
+					if(slot_none(bit_sram)='1')then
 						sramen<='0';
 					else
 						sramen<='1';
@@ -2525,18 +2535,40 @@ begin
 	sasi_idsel<=	"00000001" when sasien='1' else
 						"00000000";
 
+	-- After a reset X68000.sv mounts every slot again while mist_imgsize still
+	-- holds the size of the image mounted last, so that a capacity taken from
+	-- it then is another image's.  mist_slotsize keeps them apart.
+	SLOTSIZE0: if SLOTSIZE=0 generate
+		slot_none	<=(others=>'1') when mist_imgsize=x"00000000" else (others=>'0');
+		id0_cap		<=sasi_cap;
+		id2_cap		<=sasi2_cap;
+		id3_cap		<=sasi3_cap;
+		id4_cap		<=sasi4_cap;
+		id5_cap		<=sasi5_cap;
+	end generate;
+	SLOTSIZE1: if SLOTSIZE/=0 generate
+		SLOTNONE: for i in 0 to 7 generate
+			slot_none(i)	<='1' when mist_slotsize(32*i+31 downto 32*i)=x"00000000" else '0';
+		end generate;
+		id0_cap		<=x"00000000" & mist_slotsize(32*bit_sasi+31 downto 32*bit_sasi);
+		id2_cap		<=x"00000000" & mist_slotsize(32*bit_sasi2+31 downto 32*bit_sasi2);
+		id3_cap		<=x"00000000" & mist_slotsize(32*bit_sasi3+31 downto 32*bit_sasi3);
+		id4_cap		<=x"00000000" & mist_slotsize(32*bit_sasi4+31 downto 32*bit_sasi4);
+		id5_cap		<=x"00000000" & mist_slotsize(32*bit_sasi5+31 downto 32*bit_sasi5);
+	end generate;
+
 	s0_idsel	<=sasi_idsel     when disk_mode='0' else sxs0_idsel;
-	s0_cap		<=sasi_cap       when disk_mode='0' else sxs0_cap;
+	s0_cap		<=id0_cap        when disk_mode='0' else sxs0_cap;
 	s0_rddat	<=sasi_sectrddat when disk_mode='0' else sxs0_rddat;
 	s0_bufbusy	<=sasi_bufbusy   when disk_mode='0' else sxs0_bufbusy;
 
 	stgt_idsel	<= "00" & sasien5 & sasien4 & sasien3 & sasien2 & '0' & s0_idsel(0);
 	stgt_mode_scsi	<= '0' when stgt_id="000" and SCSI0=0 else '1';
 	stgt_cap	<= s0_cap    when stgt_id="000" else
-				   sasi2_cap when stgt_id="010" else
-				   sasi3_cap when stgt_id="011" else
-				   sasi4_cap when stgt_id="100" else
-				   sasi5_cap when stgt_id="101" else
+				   id2_cap   when stgt_id="010" else
+				   id3_cap   when stgt_id="011" else
+				   id4_cap   when stgt_id="100" else
+				   id5_cap   when stgt_id="101" else
 				   (others=>'0');
 	stgt_rddat	<= s0_rddat          when stgt_id="000" else
 				   sasi2_sectrddat when stgt_id="010" else
@@ -2689,15 +2721,15 @@ begin
 	end process;
 
 	-- (imgsize/512)-1 del canal SXSI activo
-	cap_blk_m1_a<=	(("000000000" & sasi2_cap(31 downto 9)) - 1) when emustate=es_sasi2 else
-					(("000000000" & sasi3_cap(31 downto 9)) - 1) when emustate=es_sasi3 else
-					(("000000000" & sasi4_cap(31 downto 9)) - 1) when emustate=es_sasi4 else
-					(("000000000" & sasi5_cap(31 downto 9)) - 1);
+	cap_blk_m1_a<=	(("000000000" & id2_cap(31 downto 9)) - 1) when emustate=es_sasi2 else
+					(("000000000" & id3_cap(31 downto 9)) - 1) when emustate=es_sasi3 else
+					(("000000000" & id4_cap(31 downto 9)) - 1) when emustate=es_sasi4 else
+					(("000000000" & id5_cap(31 downto 9)) - 1);
 	-- LEAN: the same priority mux, one decrement after it (MillieX68000 Pocket port, report 2.3 "cap")
-	cap_sel<=	sasi2_cap(31 downto 9) when emustate=es_sasi2 else
-				sasi3_cap(31 downto 9) when emustate=es_sasi3 else
-				sasi4_cap(31 downto 9) when emustate=es_sasi4 else
-				sasi5_cap(31 downto 9);
+	cap_sel<=	id2_cap(31 downto 9) when emustate=es_sasi2 else
+				id3_cap(31 downto 9) when emustate=es_sasi3 else
+				id4_cap(31 downto 9) when emustate=es_sasi4 else
+				id5_cap(31 downto 9);
 	cap_blk_m1<=cap_blk_m1_a when LEAN=0 else ("000000000" & cap_sel) - 1;
 
 	lba0_fetch<=	'1' when emustate=es_sasi2 and lba_sasi2=x"00000000" else

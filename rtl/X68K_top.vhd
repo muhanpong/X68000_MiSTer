@@ -107,6 +107,7 @@ port(
 	mist_mounted	:in std_logic_vector(7 downto 0);	--SxSI4..2 & SRAM & HDD & FDD1 &FDD0
 	mist_readonly	:in std_logic_vector(7 downto 0);
 	mist_imgsize	:in std_logic_vector(63 downto 0);
+	mist_slotsize	:in std_logic_vector(255 downto 0)	:=(others=>'0');	--CPU030: each slot's image size, 32 bits a slot
 
 	mist_lba		:out std_logic_vector(31 downto 0);
 	mist_rd			:out std_logic_vector(7 downto 0);
@@ -1848,7 +1849,8 @@ generic(
 	fdwait	:integer	:=10;
 	LEAN			:integer	:=0;
 	SCSI0			:integer	:=0;
-	LUN0_ONLY		:integer	:=0
+	LUN0_ONLY		:integer	:=0;
+	SLOTSIZE		:integer	:=0
 );
 port(
 
@@ -1945,6 +1947,7 @@ port(
 	mist_mounted	:in std_logic_vector(7 downto 0);	--SxSI4..2 & SRAM & HDD & FDD1 &FDD0
 	mist_readonly	:in std_logic_vector(7 downto 0);
 	mist_imgsize	:in std_logic_vector(63 downto 0);
+	mist_slotsize	:in std_logic_vector(255 downto 0)	:=(others=>'0');
 
 	mist_lba		:out std_logic_vector(31 downto 0);
 	mist_rd		:out std_logic_vector(7 downto 0);
@@ -1975,7 +1978,8 @@ generic(
 	fdc_TCtout		:integer	:=100;
 	fdc_wtrack		:integer	:=7;
 	fdc_wsect	:integer	:=5;
-	SCSI0		:integer	:=0
+	SCSI0		:integer	:=0;
+	SLOTSIZE	:integer	:=0
 );
 port(
 --SASI
@@ -2055,6 +2059,7 @@ port(
 	mist_mounted	:in std_logic_vector(3 downto 0);
 	mist_readonly	:in std_logic_vector(3 downto 0);
 	mist_imgsize	:in std_logic_vector(63 downto 0);
+	mist_slotsize	:in std_logic_vector(127 downto 0)	:=(others=>'0');
 	mist_lba		:out std_logic_vector(31 downto 0);
 	mist_rd		:out std_logic_vector(3 downto 0);
 	mist_wr		:out std_logic_vector(3 downto 0);
@@ -5345,7 +5350,7 @@ begin
 	SASI_MSGf <= SASI_MSG;
 	SASI_RSTf <= SASI_RST;
 	
-	DISKE_D88	:diskemu generic map(FCFREQ,SCFREQ,10,CPU030,CPU030,MMU030) port map(	-- LEAN and SCSI0 in the X68030 build, LUN0_ONLY in its MMU build
+	DISKE_D88	:diskemu generic map(FCFREQ,SCFREQ,10,CPU030,CPU030,MMU030,CPU030) port map(	-- LEAN, SCSI0 and SLOTSIZE in the X68030 build, LUN0_ONLY in its MMU build
 
 	--SASI
 		sasi_din	=>SASI_H2C,
@@ -5440,6 +5445,7 @@ begin
 		mist_mounted	=>d88_mist_mounted,
 		mist_readonly	=>mist_readonly,
 		mist_imgsize	=>mist_imgsize,
+		mist_slotsize	=>mist_slotsize,
 
 		mist_lba		=>d88_mist_lba,
 		mist_rd		=>d88_mist_rd,
@@ -5487,7 +5493,7 @@ begin
 
 	xdf_fdc_fmterr<=	'1' when xdf_fdc_mfm='0' else '0';
 
-	DISKE_XDF	:diskemu_misterFDC generic map(SCFREQ*4,100,7,5,CPU030) port map(	-- SCSI0 in the X68030 build
+	DISKE_XDF	:diskemu_misterFDC generic map(SCFREQ*4,100,7,5,CPU030,CPU030) port map(	-- SCSI0 and SLOTSIZE in the X68030 build
 
 	--SASI
 		sasi_din	=>SASI_H2C,
@@ -5573,6 +5579,7 @@ begin
 		mist_mounted	=>xdf_mist_mounted,
 		mist_readonly	=>mist_readonly(3 downto 0),
 		mist_imgsize	=>mist_imgsize,
+		mist_slotsize	=>mist_slotsize(127 downto 0),
 
 		mist_lba		=>xdf_mist_lba,
 		mist_rd		=>xdf_mist_rd,

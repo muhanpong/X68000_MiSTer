@@ -11,7 +11,8 @@ generic(
 	fdc_wsect	:integer	:=5;
 	-- 1 (X68030 build): ID 0 is a SCSI disk with 512-byte blocks (and up to
 	-- 2^31 of them); 0: a SASI disk, two 256-byte blocks to an SD block
-	SCSI0		:integer	:=0
+	SCSI0		:integer	:=0;
+	SLOTSIZE	:integer	:=0				-- 1: each slot's own image size (see diskemu.vhd)
 );
 port(
 
@@ -100,6 +101,7 @@ port(
 	mist_mounted	:in std_logic_vector(3 downto 0);
 	mist_readonly	:in std_logic_vector(3 downto 0);
 	mist_imgsize	:in std_logic_vector(63 downto 0);
+	mist_slotsize	:in std_logic_vector(127 downto 0)	:=(others=>'0');	--SLOTSIZE: 32 bits a slot
 
 	mist_lba		:out std_logic_vector(31 downto 0);
 	mist_rd		:out std_logic_vector(3 downto 0);
@@ -237,6 +239,9 @@ signal	fdc_busy		:std_logic;
 signal	sasien		:std_logic;
 signal	sasi_idsel	:std_logic_vector(7 downto 0);
 signal	sasi_cap		:std_logic_vector(63 downto 0);
+signal	slot_none		:std_logic_vector(3 downto 0);	-- the slot being mounted has no image
+signal	fd0_size		:std_logic_vector(31 downto 0);	-- the size of the image being mounted
+signal	fd1_size		:std_logic_vector(31 downto 0);
 signal	sasi_lba		:std_logic_vector(31 downto 0);
 signal	sasi_sectaddr	:std_logic_vector(8 downto 0);
 signal	sasisectwr	:std_logic;
@@ -924,7 +929,20 @@ begin
 	sasi_cd<='0';
 	sasi_msg<='0';
 	sxs0_idsel<=sasi_idsel;
-	sxs0_cap<=sasi_cap;
+	SLOTSIZE0: if SLOTSIZE=0 generate
+		slot_none	<=(others=>'1') when mist_imgsize=x"00000000" else (others=>'0');
+		fd0_size	<=mist_imgsize(31 downto 0);
+		fd1_size	<=mist_imgsize(31 downto 0);
+		sxs0_cap	<=sasi_cap;
+	end generate;
+	SLOTSIZE1: if SLOTSIZE/=0 generate
+		SLOTNONE: for i in 0 to 3 generate
+			slot_none(i)	<='1' when mist_slotsize(32*i+31 downto 32*i)=x"00000000" else '0';
+		end generate;
+		fd0_size	<=mist_slotsize(32*bit_fd0+31 downto 32*bit_fd0);
+		fd1_size	<=mist_slotsize(32*bit_fd1+31 downto 32*bit_fd1);
+		sxs0_cap	<=x"00000000" & mist_slotsize(32*bit_sasi+31 downto 32*bit_sasi);
+	end generate;
 	sxs0_rddat<=sasi_sectrddat;
 	sxs0_bufbusy<=sasi_bufbusy;
 	sasi_lba<=sxs0_lba;
@@ -1196,18 +1214,18 @@ begin
 			sram_ldreq<='0';
 			sram_streq<='0';
 			if(mist_mounted(bit_fd0)='1' and lmount(bit_fd0)='0')then
-				if(mist_imgsize(31 downto 0)=x"00000000")then
+				if(fd0_size=x"00000000")then
 					fdc_indiskb(0)<='0';
 					is_dim(0)<='0';
-				elsif(mist_imgsize(8 downto 0)="100000000")then
+				elsif(fd0_size(8 downto 0)="100000000")then
 					is_dim(0)<='1';
 					fdc_indiskb(0)<='0';
 					ej_cnt0<=sclkfreq*400; ej_kind0<='1';
 					fdc_readonly(0)<=mist_readonly(bit_fd0);
-					dim_imgsize_0<=mist_imgsize(31 downto 0);
-					if(mist_imgsize(31 downto 0)=x"00168100")then
+					dim_imgsize_0<=fd0_size;
+					if(fd0_size=x"00168100")then
 						bpt_0<="10010000000000"; nat_rxN_0<=x"03";
-					elsif(mist_imgsize(31 downto 0)=x"0012C100")then
+					elsif(fd0_size=x"0012C100")then
 						bpt_0<="01111000000000"; nat_rxN_0<=x"02";
 					else
 						bpt_0<="10000000000000"; nat_rxN_0<=x"03";
@@ -1217,9 +1235,9 @@ begin
 					ej_cnt0<=sclkfreq*400; ej_kind0<='0';
 					is_dim(0)<='0';
 					fdc_readonly(0)<=mist_readonly(bit_fd0);
-					if(mist_imgsize(31 downto 0)=x"00168000")then
+					if(fd0_size=x"00168000")then
 						bpt_0<="10010000000000"; nat_rxN_0<=x"02";
-					elsif(mist_imgsize(31 downto 0)=x"0012C000")then
+					elsif(fd0_size=x"0012C000")then
 						bpt_0<="01111000000000"; nat_rxN_0<=x"02";
 					else
 						bpt_0<="10000000000000"; nat_rxN_0<=x"03";
@@ -1230,18 +1248,18 @@ begin
 				is_dim(0)<='0';
 			end if;
 			if(mist_mounted(bit_fd1)='1' and lmount(bit_fd1)='0')then
-				if(mist_imgsize(31 downto 0)=x"00000000")then
+				if(fd1_size=x"00000000")then
 					fdc_indiskb(1)<='0';
 					is_dim(1)<='0';
-				elsif(mist_imgsize(8 downto 0)="100000000")then
+				elsif(fd1_size(8 downto 0)="100000000")then
 					is_dim(1)<='1';
 					fdc_indiskb(1)<='0';
 					ej_cnt1<=sclkfreq*400; ej_kind1<='1';
 					fdc_readonly(1)<=mist_readonly(bit_fd1);
-					dim_imgsize_1<=mist_imgsize(31 downto 0);
-					if(mist_imgsize(31 downto 0)=x"00168100")then
+					dim_imgsize_1<=fd1_size;
+					if(fd1_size=x"00168100")then
 						bpt_1<="10010000000000"; nat_rxN_1<=x"03";
-					elsif(mist_imgsize(31 downto 0)=x"0012C100")then
+					elsif(fd1_size=x"0012C100")then
 						bpt_1<="01111000000000"; nat_rxN_1<=x"02";
 					else
 						bpt_1<="10000000000000"; nat_rxN_1<=x"03";
@@ -1251,9 +1269,9 @@ begin
 					ej_cnt1<=sclkfreq*400; ej_kind1<='0';
 					is_dim(1)<='0';
 					fdc_readonly(1)<=mist_readonly(bit_fd1);
-					if(mist_imgsize(31 downto 0)=x"00168000")then
+					if(fd1_size=x"00168000")then
 						bpt_1<="10010000000000"; nat_rxN_1<=x"02";
-					elsif(mist_imgsize(31 downto 0)=x"0012C000")then
+					elsif(fd1_size=x"0012C000")then
 						bpt_1<="01111000000000"; nat_rxN_1<=x"02";
 					else
 						bpt_1<="10000000000000"; nat_rxN_1<=x"03";
@@ -1265,7 +1283,7 @@ begin
 			end if;
 			
 			if(mist_mounted(bit_sasi)='1' and lmount(bit_sasi)='0')then
-				if(mist_imgsize=x"00000000")then
+				if(slot_none(bit_sasi)='1')then
 					sasien<='0';
 				else
 					sasien<='1';
@@ -1274,7 +1292,7 @@ begin
 			end if;
 			
 			if(mist_mounted(bit_sram)='1' and lmount(bit_sram)='0')then
-				if(mist_imgsize=x"00000000")then
+				if(slot_none(bit_sram)='1')then
 					sramen<='0';
 				else
 					sramen<='1';
