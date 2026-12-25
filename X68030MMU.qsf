@@ -5,7 +5,7 @@ source rtl/x68030/x68030mmu.tcl
 # X68000.sv: the MMU in the AP68030, and disks that answer for LUN 0 only
 set_global_assignment -name VERILOG_MACRO "X68030_MMU=1"
 
-set_global_assignment -name SEED 2
+set_global_assignment -name SEED 3
 
 # the Nereid's Ethernet through MiSTer NetBridge (X68000.sv, X68K_top, tvram_ddr)
 set_global_assignment -name VERILOG_MACRO "X68030_NIC=1"
