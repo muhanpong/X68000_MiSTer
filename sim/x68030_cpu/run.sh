@@ -55,7 +55,7 @@ for s in ${SPEEDS:-0 1 2 3}; do
 for p in $P; do
 	log=build/run_$p${MMU}_$c$f$l${x}_$s.log
 	echo "== $p, MMU $MMU, COPRO $c, FAST $f, L2 $l, XMEM $x, speed $s"
-	build/obj$MMU$c$f$l$x/tb_x68030 +hex=build/$p$MMU.hex +limit=12000000 +speed=$s "$@" | tee $log
+	build/obj$MMU$c$f$l$x/tb_x68030 +hex=build/$p$MMU.hex +limit=30000000 +speed=$s "$@" | tee $log
 	grep -q "^PASS" $log || fail=1
 done
 done

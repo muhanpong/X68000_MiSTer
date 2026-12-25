@@ -27,7 +27,9 @@
 module ap030_memsys
 #(parameter FAST_PORT = 0,
   parameter FAST_TABLE = 0,
-  parameter EC030 = 0)   // 1: MC68EC030, no address translation (ap030_mmu_ec)
+  parameter EC030 = 0,   // 1: MC68EC030, no address translation (ap030_mmu_ec)
+  parameter IC_LB = 4,   // lines of the caches: 1 << n; 4 as on the MC68030
+  parameter DC_LB = 4)   // (ap030_cache), 5 to 8 larger (ap030_cache_big)
 (
 	input             clk,
 	input             ce,          // clock enable: the core advances on enabled rising edges
@@ -218,18 +220,31 @@ reg  [31:2] ic_fi_addr;
 reg   [2:0] ic_fi_fc;
 reg  [31:0] ic_fi_data;
 reg         ic_inv_line;     // bus error on a burst's first cycle: clear the line
-reg   [7:4] ic_inv_idx;
+reg  [11:4] ic_inv_idx;
 
+generate if (IC_LB == 4) begin : g_ic
 ap030_cache #(.FC_BITS(1)) icache (
 	.clk(clk), .ce(ce), .rst(rst),
 	.lk_la(ic_lk_la), .lk_fc(ic_lk_fc), .lk_tag_hit(ic_tag_hit), .lk_hit(ic_hit),
 	.lk_line_empty(ic_line_empty), .lk_data(ic_data),
 	.fi_we(ic_fi_we), .fi_addr(ic_fi_addr), .fi_fc(ic_fi_fc), .fi_data(ic_fi_data),
 	.wr_we(1'b0), .wr_la(32'd0), .wr_fc(3'd0), .wr_be(4'd0), .wr_data(32'd0), .wr_wa(1'b0), .wr_allow_fill(1'b0),
-	.inv_we(1'b0), .inv_la(32'd0), .inv_line(ic_inv_line), .inv_line_idx(ic_inv_idx),
+	.inv_we(1'b0), .inv_la(32'd0), .inv_line(ic_inv_line), .inv_line_idx(ic_inv_idx[7:4]),
 	.snp_we(1'b0), .snp_la(32'd0), .fw_start(1'b0), .fw_line(4'd0),
 	.clr_all(cacr_ci), .clr_entry(cacr_cei), .clr_index(caar_idx)
 );
+end else begin : g_icb
+ap030_cache_big #(.LB(IC_LB), .FC_BITS(1)) icache (
+	.clk(clk), .ce(ce), .rst(rst),
+	.lk_la(ic_lk_la), .lk_fc(ic_lk_fc), .lk_tag_hit(ic_tag_hit), .lk_hit(ic_hit),
+	.lk_line_empty(ic_line_empty), .lk_data(ic_data),
+	.fi_we(ic_fi_we), .fi_addr(ic_fi_addr), .fi_fc(ic_fi_fc), .fi_data(ic_fi_data),
+	.wr_we(1'b0), .wr_la(32'd0), .wr_fc(3'd0), .wr_be(4'd0), .wr_data(32'd0), .wr_wa(1'b0), .wr_allow_fill(1'b0),
+	.inv_we(1'b0), .inv_la(32'd0), .inv_line(ic_inv_line), .inv_line_idx(ic_inv_idx[IC_LB+3:4]),
+	.snp_we(1'b0), .snp_la(32'd0), .fw_start(1'b0), .fw_line({IC_LB{1'b0}}),
+	.clr_all(cacr_ci), .clr_entry(cacr_cei)
+);
+end endgenerate
 
 reg  [31:0] dc_lk_la;
 reg   [2:0] dc_lk_fc;
@@ -247,10 +262,11 @@ reg  [31:0] dc_wr_data;
 reg         dc_inv_we;
 reg  [31:0] dc_inv_la;
 reg         dc_inv_line;     // bus error on a burst's first cycle: clear the line
-reg   [7:4] dc_inv_idx;
+reg  [11:4] dc_inv_idx;
 wire        dc_fw_start;     // a data read is accepted by the bus (its fills follow)
-wire  [7:4] dc_fw_line;
+wire [11:4] dc_fw_line;
 
+generate if (DC_LB == 4) begin : g_dc
 ap030_cache #(.FC_BITS(3)) dcache (
 	.clk(clk), .ce(ce), .rst(rst),
 	.lk_la(dc_lk_la), .lk_fc(dc_lk_fc), .lk_tag_hit(dc_tag_hit), .lk_hit(dc_hit),
@@ -258,10 +274,36 @@ ap030_cache #(.FC_BITS(3)) dcache (
 	.fi_we(dc_fi_we), .fi_addr(dc_fi_addr), .fi_fc(dc_fi_fc), .fi_data(dc_fi_data),
 	.wr_we(dc_wr_we), .wr_la(dc_wr_la), .wr_fc(dc_wr_fc), .wr_be(dc_wr_be), .wr_data(dc_wr_data),
 	.wr_wa(cacr[`CACR_WA]), .wr_allow_fill(dc_fill_ok),
-	.inv_we(dc_inv_we), .inv_la(dc_inv_la), .inv_line(dc_inv_line), .inv_line_idx(dc_inv_idx),
-	.snp_we(snoop_we), .snp_la(snoop_addr), .fw_start(dc_fw_start), .fw_line(dc_fw_line),
+	.inv_we(dc_inv_we), .inv_la(dc_inv_la), .inv_line(dc_inv_line), .inv_line_idx(dc_inv_idx[7:4]),
+	.snp_we(snoop_we), .snp_la(snoop_addr), .fw_start(dc_fw_start), .fw_line(dc_fw_line[7:4]),
 	.clr_all(cacr_cd), .clr_entry(cacr_ced), .clr_index(caar_idx)
 );
+end else begin : g_dcb
+// A table search writes U and M past this cache, and in the MC68030's 16
+// lines the descriptor is soon replaced; here it could stay, stale.  Its
+// line is dropped as by a snoop (the index is the same in the logical and
+// the physical address, below the page size).
+reg         tw_rw = 1'b1, tw_pend = 1'b0;
+reg  [31:0] tw_addr;
+always @(posedge clk) begin
+	if (ce && w_req) tw_rw <= w_rw;
+	if (rst) tw_pend <= 1'b0;
+	else if (ce && w_ack && !tw_rw) begin tw_pend <= 1'b1; tw_addr <= w_addr; end
+	else if (!snoop_we) tw_pend <= 1'b0;
+end
+ap030_cache_big #(.LB(DC_LB), .FC_BITS(3)) dcache (
+	.clk(clk), .ce(ce), .rst(rst),
+	.lk_la(dc_lk_la), .lk_fc(dc_lk_fc), .lk_tag_hit(dc_tag_hit), .lk_hit(dc_hit),
+	.lk_line_empty(dc_line_empty), .lk_data(dc_data),
+	.fi_we(dc_fi_we), .fi_addr(dc_fi_addr), .fi_fc(dc_fi_fc), .fi_data(dc_fi_data),
+	.wr_we(dc_wr_we), .wr_la(dc_wr_la), .wr_fc(dc_wr_fc), .wr_be(dc_wr_be), .wr_data(dc_wr_data),
+	.wr_wa(cacr[`CACR_WA]), .wr_allow_fill(dc_fill_ok),
+	.inv_we(dc_inv_we), .inv_la(dc_inv_la), .inv_line(dc_inv_line), .inv_line_idx(dc_inv_idx[DC_LB+3:4]),
+	.snp_we(snoop_we | tw_pend), .snp_la(snoop_we ? snoop_addr : tw_addr),
+	.fw_start(dc_fw_start), .fw_line(dc_fw_line[DC_LB+3:4]),
+	.clr_all(cacr_cd), .clr_entry(cacr_ced)
+);
+end endgenerate
 
 //---------------------------------------------------------------------------
 // bus controller
@@ -379,7 +421,7 @@ reg        r_cross_line;
 reg        r_nocbreq;    // CIIN ended this operand's burst request: the rest without CBREQ
 // the data read accepted by the bus now: its fills are for d_fill_line
 assign     dc_fw_start = b_req && b_ack && (owner == OWN_DU) && !own_ifetch && b_rw;
-assign     dc_fw_line  = r_addr[7:4];
+assign     dc_fw_line  = r_addr[11:4];
 // write buffer
 reg        wb_valid;
 assign     mmu_wpend = wb_valid;
@@ -792,7 +834,7 @@ always @(posedge clk) if (ce) begin
 						d_fault <= 1'b1;
 						// UM 6.1.3.2, 7.5.1: a bus error on the first cycle of a
 						// burst (the read asked for one) leaves the whole line invalid
-						if (b_cbreq) begin dc_inv_line <= 1'b1; dc_inv_idx <= r_addr[7:4]; end
+						if (b_cbreq) begin dc_inv_line <= 1'b1; dc_inv_idx <= r_addr[11:4]; end
 						ds <= DS_IDLE;
 					end else if (r_pn != r_rem) begin
 						r_data <= (r_data << (8 * r_pn)) | b_rdata;
@@ -913,7 +955,7 @@ always @(posedge clk) if (ce) begin
 					if (b_berr) begin
 						i_fault <= 1'b1;
 						// UM 6.1.3.2, 7.5.1: the whole line invalid, as for data
-						if (b_cbreq) begin ic_inv_line <= 1'b1; ic_inv_idx <= ir_addr[7:4]; end
+						if (b_cbreq) begin ic_inv_line <= 1'b1; ic_inv_idx <= ir_addr[11:4]; end
 					end else begin i_ack_r <= 1'b1; i_data_r <= b_rdata; end
 
 					is <= IS_IDLE;

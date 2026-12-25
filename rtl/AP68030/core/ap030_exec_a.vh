@@ -170,6 +170,12 @@ S_DWAIT: begin
 			ea_sel <= 1'b1; ea_ret <= S_MOVE_WR; state <= S_EA;
 		end else if (dw_ret == S_JMP && !ea[0]) begin
 			go_pc(ea);
+		end else if (STORE_NEXT != 0 && dw_ret == S_FETCH && d_ack && !d_rw && !trace_pend && !irq_pend &&
+		             !late_fault_pend && !d_late_fault && !stopped && !exc_active &&
+		             w0_v && !w0_f && !(dc_needs_ext && (!w1_v || w1_f))) begin
+			// the store that ends an instruction is accepted: the next one
+			// is dispatched in this clock (as finish_dispatch does)
+			disp_req = 1'b1;
 		end else state <= dw_ret;
 	end else if (d_fault) begin
 		if (exc_busfault) begin
@@ -330,12 +336,18 @@ end
 //-------------------------------------------------------------- generic path
 S_GEN_EXEC: begin : gen_exec
 	if (g_flags) sr[4:0] <= alu_f;
+	if (LEAN != 0 && (g_alu == `ALU_ROXL || g_alu == `ALU_ROXR) && src[5:0] > 6'd1) begin
+		// ap030_alu_lean rotates through X one bit a clock
+		src[5:0] <= src[5:0] - 6'd1;
+		dst <= merge(dst, alu_r, g_size);
+	end else begin
 	if (g_dstk == DK_REG && g_wb) wreg(g_dreg, g_dreg[3] ? alu_r : merge(dst, alu_r, g_size));
 	if (g_dstk == DK_EA && g_wb) begin
 		finish;
 		wr(ea, g_size, alu_r, S_FETCH);
 	end else begin
 		finish_dispatch;
+	end
 	end
 end
 // (S_MOVE_DEA handled directly by dispatch / S_IMM / S_DWAIT)

@@ -192,7 +192,9 @@ wire        p_ready, p_valid, p_last;      // the answers, as the processor gets
 wire  [1:0] p_word;
 wire [31:0] p_rdata;
 
-ap030_top #(.USE_CE(1), .EC030(MMU ? 0 : 1), .COPRO(COPRO), .FAST_PORT(FAST), .FAST_TABLE(L2)) cpu
+// with x68030_l2 (the X68030MMU build): 1 KB and 4 KB first-level caches too
+ap030_top #(.USE_CE(1), .EC030(MMU ? 0 : 1), .COPRO(COPRO), .FAST_PORT(FAST), .FAST_TABLE(L2),
+            .LEAN(L2), .STORE_NEXT(L2), .IC_LB(L2 ? 6 : 4), .DC_LB(L2 ? 8 : 4)) cpu
 (
 	.clk(clk), .ce(cpu_ce),
 	.a(cpu_a), .fc(cpu_fc), .siz(cpu_siz), .rw(cpu_rw), .rmc_n(),
@@ -249,6 +251,7 @@ assign fast_ready = (st == S_FRDY);
 // passes on of it.  A write that x68030_l2 has answered is still to be done
 // here, so there its requests go before the processor's X68000 bus cycles.
 wire        m_req, m_rw, m_burst, m_ce;
+wire        m_wq;                              // x68030_l2 holds writes for here
 wire [23:0] m_addr;
 wire  [3:0] m_be;
 wire [31:0] m_wdata;
@@ -281,7 +284,7 @@ generate if (L2 != 0) begin : g_l2
 		.u_be(fast_be), .u_wdata(fast_wdata), .u_ready(p_ready),
 		.u_valid(p_valid), .u_last(p_last), .u_word(p_word), .u_rdata(p_rdata),
 		.d_req(d_req), .d_rw(m_rw), .d_burst(m_burst), .d_addr(d_addr), .d_be(m_be), .d_wdata(m_wdata),
-		.d_ce(m_ce), .d_ready(d_x ? x_ready : fast_ready), .d_valid(d_x ? x_valid : fvalid), .d_last(d_x ? x_last : flast),
+		.d_ce(m_ce), .d_wq(m_wq), .d_ready(d_x ? x_ready : fast_ready), .d_valid(d_x ? x_valid : fvalid), .d_last(d_x ? x_last : flast),
 		.d_word(d_x ? x_word : fword), .d_rdata(d_x ? x_rdata : frdata),
 		.inv_a(snp_we), .inv_a_addr(snp_a[23:4]),
 		.inv_b(~as_n & ~rw_n & ~l_we), .inv_b_addr(eab[23:4])
@@ -289,7 +292,7 @@ generate if (L2 != 0) begin : g_l2
 end else begin : g_no_l2
 	assign m_req = fast_req;   assign m_rw = fast_rw;       assign m_burst = fast_burst;
 	assign m_addr = fast_addr[23:0]; assign m_be = fast_be; assign m_wdata = fast_wdata;
-	assign m_ce = cpu_ce;
+	assign m_ce = cpu_ce;      assign m_wq = 1'b0;
 	assign xm_rd = 1'b0; assign xm_we = 1'b0; assign xm_addr = 29'd0; assign xm_din = 64'd0; assign xm_be = 8'd0;
 	assign p_ready = fast_ready; assign p_valid = fvalid;   assign p_last = flast;
 	assign p_word = fword;       assign p_rdata = frdata;
@@ -349,7 +352,7 @@ always @(posedge clk) begin
 		case (st)
 		S_IDLE: begin
 			idle_r <= 1'b1;
-			if (c_start && !(L2 != 0 && m_req)) begin
+			if (c_start && !(L2 != 0 && (m_req || m_wq))) begin
 				if (c_iack) begin
 					if (can_start) begin
 						idle_r <= 1'b0;

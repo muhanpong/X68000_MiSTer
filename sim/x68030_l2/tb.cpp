@@ -32,6 +32,7 @@ int main(int argc, char **argv) {
 	int ds = 0, dn = 0, wait = 0; uint32_t da = 0, dd = 0; int dbe = 0; bool drw = false;
 	bool ia = false, ib = false; uint32_t iaa = 0;
 	t->reset_n = 0; t->u_req = 0;
+	std::deque<uint32_t> wq; auto queued = [&](uint32_t x) { for (auto y : wq) if (y == x) return true; return false; };   // writes answered, not yet in memory
 	auto edge = [&] { t->clk = 0; t->eval(); t->clk = 1; t->eval(); T++; };
 	for (int i = 0; i < 4; i++) edge();
 	t->reset_n = 1;
@@ -40,7 +41,7 @@ int main(int argc, char **argv) {
 		t->clk = 0; t->cpu_ce = pat[speed] >> (T & 7) & 1;
 		if (T % 1000000 == 999999) {                      // a reset now and then: requests in flight are gone
 			t->reset_n = 0; t->u_req = 0; act = false; ds = 0; t->d_valid = 0; t->d_last = 0; ia = ib = false;
-			gold = mem; past.clear();
+			gold = mem; past.clear(); wq.clear();
 		}
 		// a new request, held until taken
 		if (!act && !t->u_req && rnd() % 3) {
@@ -52,7 +53,7 @@ int main(int argc, char **argv) {
 		t->inv_a = ia; t->inv_b = ib; t->inv_a_addr = t->inv_b_addr = iaa >> 2; ia = ib = false;
 		if (ds == 0 && rnd() % every == 0) {
 			uint32_t x = addr(); bool pend = !t->u_req && act && !rw && x == a;
-			if (!rom(x) && !pend && !(t->d_req && !t->d_rw && t->d_addr >> 2 == x)) {
+			if (!rom(x) && !pend && !(t->d_req && !t->d_rw && t->d_addr >> 2 == x) && !queued(x)) {
 				uint32_t v = rnd() ^ rnd() << 16; auto &h = past[x]; h.push_back({T, rd(gold, x)}); if (h.size() > 64) h.pop_front(); gold[x] = mem[x] = v;
 				iaa = x; (rnd() & 1 ? ia : ib) = true; drops++;
 			}
@@ -70,13 +71,13 @@ int main(int argc, char **argv) {
 		if (ds == 0 && dreq && rnd() % 3 == 0) ds = 1;
 		else if (dt) { da = qa; dd = qd; dbe = qbe; drw = qrw; dn = qrw && qb ? 4 : 1; ds = 2; wait = rnd() % 12; if (qrw) below = true; }
 		else if (ds == 2 && wait-- <= 0) {
-			if (!drw) mem[da] = merge(rd(mem, da), dd, dbe);
+			if (!drw) { mem[da] = merge(rd(mem, da), dd, dbe); if (wq.empty() || wq.front() != da) { printf("clock %llu: write %06x out of order\n", (unsigned long long)T, da << 2); bad++; } else wq.pop_front(); }
 			t->d_valid = 1; t->d_word = da & 3; t->d_rdata = drw ? rd(mem, da) : 0xDEADBEEF; dn--;
 			t->d_last = dn == 0; da = (da & ~3u) | ((da + 1) & 3); ds = dn ? 4 : 3;
 		}
 		if (utake) {
 			t->u_req = 0; act = true; taken = T; beats = 0; below = false;
-			if (!rw) { gold[a] = merge(rd(gold, a), t->u_wdata, t->u_be); writes++; } else reads++;
+			if (!rw) { gold[a] = merge(rd(gold, a), t->u_wdata, t->u_be); writes++; wq.push_back(a); } else reads++;
 		} else if (resp) {
 			uint32_t x = (a & ~3u) | ((a + beats) & 3);
 			if (rw) {

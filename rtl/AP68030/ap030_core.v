@@ -21,7 +21,9 @@
 module ap030_core
 #(
 	parameter PCREL_PROGRAM_SPACE = 1,  // see ap030_top
-	parameter COPRO = 1                 // see ap030_top
+	parameter COPRO = 1,                // see ap030_top
+	parameter LEAN = 0,                 // see ap030_top
+	parameter STORE_NEXT = 0            // see ap030_top
 )
 (
 	input             clk,
@@ -185,8 +187,13 @@ wire [31:0] alu_r;
 // ALU operand selection per state (see ap030_exec.vh)
 `define ALU_SET(op_, sz_, a_, b_, cnt_) begin alu_op = op_; alu_size = sz_; alu_a = a_; alu_b = b_; alu_cnt = cnt_; end
 wire  [4:0] alu_f;
+generate if (LEAN != 0) begin : g_lean
+ap030_alu_lean alu (.clk(clk), .ce(ce), .op(alu_op), .size(alu_size), .shcnt(alu_cnt), .a(alu_a), .b(alu_b),
+               .flags_in(sr[4:0]), .result(alu_r), .flags_out(alu_f));
+end else begin : g_full
 ap030_alu alu (.clk(clk), .ce(ce), .op(alu_op), .size(alu_size), .shcnt(alu_cnt), .a(alu_a), .b(alu_b),
                .flags_in(sr[4:0]), .result(alu_r), .flags_out(alu_f));
+end endgenerate
 
 reg         md_start, md_div, md_sign;
 reg  [31:0] md_a, md_hi, md_lo;

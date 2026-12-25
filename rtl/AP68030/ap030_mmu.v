@@ -126,7 +126,12 @@ reg        atc_b   [0:N-1];
 reg        atc_ci  [0:N-1];
 reg        atc_wp  [0:N-1];
 reg        atc_m   [0:N-1];
-reg [23:0] atc_pa  [0:N-1];
+// Physical addresses in an MLAB, written a clock after the entry (an MLAB read
+// of the word being written is undefined) and read from pa_new until then.
+(* ramstyle = "MLAB, no_rw_check" *) reg [23:0] atc_pa [0:31];
+reg        pa_pend = 1'b0;
+reg  [4:0] pa_idx;
+reg [23:0] pa_new;
 reg        atc_h   [0:N-1];   // history bit for the replacement algorithm
 reg  [4:0] atc_ptr;           // rotating start point for victim selection
 
@@ -147,17 +152,18 @@ endfunction
 wire [N-1:0] tr_m = atc_match(tr_la, tr_fc);
 wire         tr_hit = |tr_m;
 reg          e_b, e_ci, e_wp, e_m;
-reg  [23:0]  e_pa;
+reg   [4:0]  e_i;
 integer      ei;
 always @* begin
-	e_b = 1'b0; e_ci = 1'b0; e_wp = 1'b0; e_m = 1'b0; e_pa = 24'd0;
+	e_b = 1'b0; e_ci = 1'b0; e_wp = 1'b0; e_m = 1'b0; e_i = 5'd0;
 	for (ei = 0; ei < N; ei = ei + 1) begin
 		if (tr_m[ei]) begin
 			e_b = e_b | atc_b[ei]; e_ci = e_ci | atc_ci[ei]; e_wp = e_wp | atc_wp[ei];
-			e_m = e_m | atc_m[ei]; e_pa = e_pa | atc_pa[ei];
+			e_m = e_m | atc_m[ei]; e_i = e_i | ei[4:0];
 		end
 	end
 end
+wire [23:0] e_pa = (pa_pend && pa_idx == e_i) ? pa_new : atc_pa[e_i];
 
 //---------------------------------------------------------------------------
 // transparent translation (UM 9.3)
@@ -204,7 +210,7 @@ localparam W_WB     = 4'd7;
 localparam W_IND    = 4'd8;   // indirect: fetch the target page descriptor
 localparam W_DONE   = 4'd9;
 localparam W_ATC0   = 4'd10;  // PTEST level 0: ATC status
-localparam W_FETCH1R = 4'd11; // request the second longword (w_req low for a clock)
+localparam W_FL     = 4'd11;  // PFLUSH fc: waiting for the scan
 
 reg  [3:0] wst;
 reg        op_pend;
@@ -302,22 +308,31 @@ wire        d_sv   = d_s && !s_fc[2];
 wire        sv_acc = s_sv | d_sv;
 
 reg s_ptest_lvl0;
-assign w_active = (wst != W_IDLE) && (wst != W_ATC0) && (wst != W_DONE) && !s_ptest_lvl0;
+assign w_active = (wst != W_IDLE) && (wst != W_ATC0) && (wst != W_FL) && (wst != W_DONE) && !s_ptest_lvl0;
 assign busy = (wst != W_IDLE) || walk_pend;
 
 // Shared s_la / s_fc ATC comparator used by W_ATC0 (PTEST #0), W_DONE (ATC
 // replacement), and PFLUSH (fl_fc).
+// One entry a clock while the search runs, from a copy of the entries' logical
+// addresses and function codes; s_scan is up until the last is done, and
+// what uses the result waits for it.
 reg [N-1:0] s_la_match, s_fc_match;
-integer si;
-always @* begin
-	for (si = 0; si < N; si = si + 1) begin
-		s_la_match[si] = (atc_la[si][23:7] == s_la[31:15]) &&
-		                 (((atc_la[si][6:0] ^ s_la[14:8]) & pmask_lo) == 7'd0);
-		s_fc_match[si] = (atc_fc[si] == s_fc);
+(* ramstyle = "MLAB, no_rw_check" *) reg [26:0] sc_la [0:31];
+reg         s_scan = 1'b0;
+reg   [4:0] sc_i;
+wire [26:0] sc_q = sc_la[sc_i];
+wire        sc_go;                       // s_la and s_fc are loaded at this edge
+always @(posedge clk) if (ce) begin
+	if (sc_go) begin s_scan <= 1'b1; sc_i <= 5'd0; end
+	else if (s_scan) begin
+		s_la_match[sc_i] <= (sc_q[23:7] == s_la[31:15]) && (((sc_q[6:0] ^ s_la[14:8]) & pmask_lo) == 7'd0);
+		s_fc_match[sc_i] <= ((sc_q[26:24] ^ s_fc) & ((wst == W_FL) ? fl_fcm : 3'b111)) == 3'd0;
+		sc_i <= sc_i + 5'd1;
+		if (sc_i == N - 1) s_scan <= 1'b0;
 	end
-
+	if (do_atc_wr) sc_la[victim] <= {s_fc, s_la[31:8]};
 end
-wire do_atc_wr = (wst == W_DONE) && !s_ptest;
+wire do_atc_wr = (wst == W_DONE) && !s_ptest && !s_scan;
 
 // PFLUSH
 reg        fl_all, fl_fc, fl_ea;
@@ -341,6 +356,12 @@ always @* begin
 	end
 	all_hist = !f_all;
 	victim = f_inv ? v_inv : f_ptr ? v_ptr : f_all ? v_all : atc_ptr;
+end
+
+always @(posedge clk) if (ce) begin
+	if (pa_pend) atc_pa[pa_idx] <= pa_new;
+	pa_pend <= do_atc_wr && !rst;
+	if (do_atc_wr) begin pa_idx <= victim; pa_new <= s_pa; end
 end
 
 integer ai;
@@ -373,7 +394,6 @@ always @(posedge clk) if (ce) begin
 			atc_ci[victim] <= s_ci;
 			atc_wp[victim] <= s_wp;
 			atc_m[victim]  <= s_m;
-			atc_pa[victim] <= s_pa;
 			atc_h[victim]  <= 1'b1;
 			if (all_hist) for (ai = 0; ai < N; ai = ai + 1) if (ai[4:0] != victim) atc_h[ai] <= 1'b0;
 			atc_ptr <= (victim == N-1) ? 5'd0 : victim + 5'd1;
@@ -382,7 +402,7 @@ always @(posedge clk) if (ce) begin
 			for (ai = 0; ai < N; ai = ai + 1) begin atc_v[ai] <= 1'b0; atc_h[ai] <= 1'b0; end
 		end else if (fl_fc) begin
 			for (ai = 0; ai < N; ai = ai + 1)
-				if (((atc_fc[ai] ^ s_fc) & fl_fcm) == 3'd0 && (!fl_ea || s_la_match[ai]))
+				if (s_fc_match[ai] && (!fl_ea || s_la_match[ai]))
 					atc_v[ai] <= 1'b0;
 		end
 	end
@@ -393,8 +413,9 @@ integer ii;
 initial begin
 	for (ii = 0; ii < N; ii = ii + 1) begin
 		atc_v[ii] = 1'b0; atc_fc[ii] = 3'd0; atc_la[ii] = 24'd0; atc_b[ii] = 1'b0;
-		atc_ci[ii] = 1'b0; atc_wp[ii] = 1'b0; atc_m[ii] = 1'b0; atc_pa[ii] = 24'd0; atc_h[ii] = 1'b0;
+		atc_ci[ii] = 1'b0; atc_wp[ii] = 1'b0; atc_m[ii] = 1'b0; atc_h[ii] = 1'b0;
 	end
+	for (ii = 0; ii < 32; ii = ii + 1) begin atc_pa[ii] = 24'd0; sc_la[ii] = 27'd0; end
 end
 
 //---------------------------------------------------------------------------
@@ -460,6 +481,7 @@ wire [31:0] root_lo = (init_fc[2] && tc_sre) ? srp_lo : crp_lo;
 wire [23:0] base_pa = (wst == W_ROOT) ? s_tbl[31:8] : d_addr[31:8];
 wire [31:0] pa_sum  = {base_pa & pa_field_mask, 8'd0} + (s_la & low_mask(s_bitpos));
 
+assign sc_go = (wst == W_IDLE) && (walk_req || walk_pend || ((op_req || op_pend) && !(wpend && !op_kind[2])));
 always @(posedge clk) if (ce) begin
 	walk_done <= 1'b0;
 	op_done   <= 1'b0;
@@ -517,15 +539,17 @@ always @(posedge clk) if (ce) begin
 						end
 						3'd4: begin fl_all <= 1'b1; op_done <= 1'b1; end
 						3'd5, 3'd6: begin
-							fl_fc <= 1'b1; fl_ea <= (op_kind == 3'd6); fl_fcm <= op_fcmask;
-							op_done <= 1'b1;
+							fl_ea <= (op_kind == 3'd6); fl_fcm <= op_fcmask;
+							wst <= W_FL;
 						end
 						default: op_done <= 1'b1;
 					endcase
 				end
 			end
 
-			W_ATC0: begin : ptest0
+			W_FL: if (!s_scan) begin fl_fc <= 1'b1; op_done <= 1'b1; wst <= W_IDLE; end
+
+			W_ATC0: if (!s_scan) begin : ptest0
 				// PTEST level 0 (UM Table 9-3): ATC search only
 				reg [N-1:0] m;
 				reg b, wp, mm;
@@ -715,7 +739,7 @@ always @(posedge clk) if (ce) begin
 				end
 			end
 
-			W_DONE: begin
+			W_DONE: if (s_ptest || !s_scan) begin
 				if (s_ptest) begin
 					mmusr_new <= {s_b, s_l, s_sv, 1'b0, s_wp, s_i, s_m, 6'd0, s_n};
 					mmusr_we <= 1'b1;

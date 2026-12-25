@@ -35,7 +35,17 @@ module ap030_top
 	// (F-line, CpID 1-7) takes the F-line exception at dispatch, as with no
 	// coprocessor on the bus (UM 10.5.2.8), without the CPU space cycle;
 	// cpSAVE/cpRESTORE in user mode take the privilege violation first
-	parameter COPRO = 1
+	parameter COPRO = 1,
+	// LEAN = 1: the ALU in fewer LUTs (ap030_alu_lean); ROXL and ROXR by n
+	// take n clocks
+	parameter LEAN = 0,
+	// STORE_NEXT = 1: an instruction that ends with a store is followed a
+	// clock sooner
+	parameter STORE_NEXT = 0,
+	// lines of the instruction and the data cache: 1 << n, 4 (the MC68030's
+	// 256 bytes) to 8 (4 KB)
+	parameter IC_LB = 4,
+	parameter DC_LB = 4
 )
 (
 	input             clk,
@@ -210,7 +220,7 @@ assign dbg_cache_clear = cacr_ci | cacr_cd | cacr_cei | cacr_ced;
 wire  [7:2] caar_idx;
 wire        halted;
 
-ap030_core #(.PCREL_PROGRAM_SPACE(PCREL_PROGRAM_SPACE), .COPRO(COPRO)) core (
+ap030_core #(.PCREL_PROGRAM_SPACE(PCREL_PROGRAM_SPACE), .COPRO(COPRO), .LEAN(LEAN), .STORE_NEXT(STORE_NEXT)) core (
 	.clk(clk), .ce(ce_r), .ce_f(ce_f), .rst(rst),
 	.d_stb(d_stb), .d_addr(d_addr), .d_size(d_size), .d_rw(d_rw), .d_rmc(d_rmc), .d_rmc_last(d_rmc_last),
 	.d_rmc_release(d_rmc_release), .d_iack(d_iack), .d_nocache(d_nocache), .d_fc(d_fc), .d_wdata(d_wdata),
@@ -235,7 +245,7 @@ ap030_core #(.PCREL_PROGRAM_SPACE(PCREL_PROGRAM_SPACE), .COPRO(COPRO)) core (
 	.nmi_vec_nocache(nmi_vec_nocache), .fetch_lazy(fetch_lazy)
 );
 
-ap030_memsys #(.FAST_PORT(FAST_PORT), .FAST_TABLE(FAST_TABLE), .EC030(EC030)) memsys (
+ap030_memsys #(.FAST_PORT(FAST_PORT), .FAST_TABLE(FAST_TABLE), .EC030(EC030), .IC_LB(IC_LB), .DC_LB(DC_LB)) memsys (
 	.clk(clk), .ce(ce_r), .ce_f(ce_f), .rst(rst),
 	.cacr(cacr), .cacr_ci(cacr_ci), .cacr_cei(cacr_cei), .cacr_cd(cacr_cd), .cacr_ced(cacr_ced),
 	.caar_idx(caar_idx), .cdis(cdis_s), .mmudis(mmudis_s), .halted(halted),
