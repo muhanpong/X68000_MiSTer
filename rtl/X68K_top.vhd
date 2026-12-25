@@ -15,7 +15,8 @@ generic(
 	CPU030		:integer	:=0;			--1: X68030 (AP68030 in place of fx68k)
 	MMU030		:integer	:=0;			--1: X68030 with the MC68030's MMU, for NetBSD (needs CPU030)
 	NIC030		:integer	:=0;			--1: the Nereid's Ethernet (needs MMU030 and the macro X68030_NIC)
-	XMEM030		:integer	:=0				--1: memory at $01000000-$07FFFFFF (needs MMU030 and the macro X68030_XMEM)
+	XMEM030		:integer	:=0;			--1: memory at $01000000-$07FFFFFF (needs MMU030 and the macro X68030_XMEM)
+	GVSD		:integer	:=0				--1: all of the graphic VRAM in SDRAM, none in block RAM (256 blocks)
 );
 port(
 	ramclk	:in std_logic;
@@ -730,6 +731,7 @@ signal	mc_g0_clear		:std_logic;
 -- Canonical GVRAM split by physical word address: A17=0 BRAM, A17=1 SDRAM.
 signal	gv_is_gvram : std_logic;
 signal	gv_is_bram_word : std_logic;
+signal	gv_all : std_logic;	-- GVSD: the SDRAM has the lines the block RAM would
 signal	gv_cpu_ack  : std_logic;
 signal	gv_cpu_rdat : std_logic_vector(15 downto 0);
 
@@ -3473,7 +3475,7 @@ begin
 	tv_cpu_rmw   <= ram_rmw when tv_is_tvram = '1' else "00";
 	
 	gv_is_gvram <= '1' when ram_addr(22 downto 18) = "11101" else '0';
-	gv_is_bram_word <= gv_is_gvram and (not ram_addr(17));
+	gv_is_bram_word <= gv_is_gvram and (not ram_addr(17)) when GVSD = 0 else '0';	-- lines 0-255
 
 	sdram_ram_rd  <= ram_rd  when tv_is_tvram = '0' and gv_is_bram_word = '0' else '0';
 	sdram_ram_wr  <= ram_wr  when tv_is_tvram = '0' and gv_is_bram_word = '0' else "00";
@@ -3505,6 +3507,7 @@ begin
 	            gv_cpu_ack when gv_is_bram_word = '1' else
 	            mem_ram_ack;
 
+	gv_all <= '1' when GVSD /= 0 else '0';
 	mc_g0_caddr <= gvclr_caddr when gvclr_active='1' else g0_caddr;
 	mc_g0_clear <= '1' when gvclr_active='1' else g0_clear;
 
@@ -3547,39 +3550,39 @@ begin
 		b_cack		=>open,
 
 		g00_addr	=>g00_addr,
-		g00_rd		=>g00_rd and g00_addr(17),
+		g00_rd		=>g00_rd and (g00_addr(17) or gv_all),
 		g00_rdat	=>sdram_g00_rdat,
 		--g00_ack		=>g00_ack,
 
 		g01_addr	=>g01_addr,
-		g01_rd		=>g01_rd and g01_addr(17),
+		g01_rd		=>g01_rd and (g01_addr(17) or gv_all),
 		g01_rdat	=>sdram_g01_rdat,
 		--g01_ack		=>g01_ack,
 
 		g02_addr	=>g02_addr,
-		g02_rd		=>g02_rd and g02_addr(17),
+		g02_rd		=>g02_rd and (g02_addr(17) or gv_all),
 		g02_rdat	=>sdram_g02_rdat,
 
 		g03_addr	=>g03_addr,
-		g03_rd		=>g03_rd and g03_addr(17),
+		g03_rd		=>g03_rd and (g03_addr(17) or gv_all),
 		g03_rdat	=>sdram_g03_rdat,
 
 		g10_addr	=>g10_addr,
-		g10_rd		=>g10_rd and g10_addr(17),
+		g10_rd		=>g10_rd and (g10_addr(17) or gv_all),
 		g10_rdat	=>sdram_g10_rdat,
 		--g10_ack		=>g10_ack,
 
 		g11_addr	=>g11_addr,
-		g11_rd		=>g11_rd and g11_addr(17),
+		g11_rd		=>g11_rd and (g11_addr(17) or gv_all),
 		g11_rdat	=>sdram_g11_rdat,
 		--g11_ack		=>g11_ack,
 
 		g12_addr	=>g12_addr,
-		g12_rd		=>g12_rd and g12_addr(17),
+		g12_rd		=>g12_rd and (g12_addr(17) or gv_all),
 		g12_rdat	=>sdram_g12_rdat,
 
 		g13_addr	=>g13_addr,
-		g13_rd		=>g13_rd and g13_addr(17),
+		g13_rd		=>g13_rd and (g13_addr(17) or gv_all),
 		g13_rdat	=>sdram_g13_rdat,
 
 		t0_addr		=>t0_addr,
@@ -3599,16 +3602,16 @@ begin
 		--t1_ack		=>t1_ack,
 
 		g0_caddr	=>mc_g0_caddr,
-		g0_clear	=>mc_g0_clear and mc_g0_caddr(17),
+		g0_clear	=>mc_g0_clear and (mc_g0_caddr(17) or gv_all),
 
 		g1_caddr	=>g1_caddr,
-		g1_clear	=>g1_clear and g1_caddr(17),
+		g1_clear	=>g1_clear and (g1_caddr(17) or gv_all),
 
 		g2_caddr	=>g2_caddr,
-		g2_clear	=>g2_clear and g2_caddr(17),
+		g2_clear	=>g2_clear and (g2_caddr(17) or gv_all),
 
 		g3_caddr	=>g3_caddr,
-		g3_clear	=>g3_clear and g3_caddr(17),
+		g3_clear	=>g3_clear and (g3_caddr(17) or gv_all),
 
 		gmode		=>vr_GR_CMODE,
 
@@ -3693,6 +3696,7 @@ begin
 		DDRAM_BUSY        => DDRAM_BUSY
 	);
 
+	GGVB: if GVSD = 0 generate
 	GVRAM_CTRL_I : gvram_ctrl generic map(RAMAWIDTH-1, CPU030) port map(	-- X68030: per-plane fill address copies
 		g00_addr  => g00_addr,
 		g00_rd    => g00_rd and (not g00_addr(17)),
@@ -3751,15 +3755,16 @@ begin
 		sys_ce   => sys_ce,
 		rstn     => mem_rstn
 	);
+	end generate;
 
-	g00_rdat <= sdram_g00_rdat when g00_addr(17) = '1' else bram_g00_rdat;
-	g01_rdat <= sdram_g01_rdat when g01_addr(17) = '1' else bram_g01_rdat;
-	g02_rdat <= sdram_g02_rdat when g02_addr(17) = '1' else bram_g02_rdat;
-	g03_rdat <= sdram_g03_rdat when g03_addr(17) = '1' else bram_g03_rdat;
-	g10_rdat <= sdram_g10_rdat when g10_addr(17) = '1' else bram_g10_rdat;
-	g11_rdat <= sdram_g11_rdat when g11_addr(17) = '1' else bram_g11_rdat;
-	g12_rdat <= sdram_g12_rdat when g12_addr(17) = '1' else bram_g12_rdat;
-	g13_rdat <= sdram_g13_rdat when g13_addr(17) = '1' else bram_g13_rdat;
+	g00_rdat <= sdram_g00_rdat when g00_addr(17) = '1' or GVSD /= 0 else bram_g00_rdat;
+	g01_rdat <= sdram_g01_rdat when g01_addr(17) = '1' or GVSD /= 0 else bram_g01_rdat;
+	g02_rdat <= sdram_g02_rdat when g02_addr(17) = '1' or GVSD /= 0 else bram_g02_rdat;
+	g03_rdat <= sdram_g03_rdat when g03_addr(17) = '1' or GVSD /= 0 else bram_g03_rdat;
+	g10_rdat <= sdram_g10_rdat when g10_addr(17) = '1' or GVSD /= 0 else bram_g10_rdat;
+	g11_rdat <= sdram_g11_rdat when g11_addr(17) = '1' or GVSD /= 0 else bram_g11_rdat;
+	g12_rdat <= sdram_g12_rdat when g12_addr(17) = '1' or GVSD /= 0 else bram_g12_rdat;
+	g13_rdat <= sdram_g13_rdat when g13_addr(17) = '1' or GVSD /= 0 else bram_g13_rdat;
 
 	process(ramclk, mem_rstn)
 	begin
