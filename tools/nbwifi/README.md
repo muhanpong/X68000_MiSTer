@@ -19,6 +19,8 @@ network and the internet, and other machines and the MiSTer can connect to it.
 * The address: the first free one counting down from .250, as DHCP. The
   router does not know that it is taken; if its DHCP range goes that far, set
   one outside it (`GUEST_IP=`, below).
+* Every 10 s it asks for the gateway's address in the guest's name, so that
+  the gateway does not forget where the guest is.
 * While it is on, IPv4 forwarding is on in the MiSTer.
 
 ## Installing
@@ -47,8 +49,9 @@ namespaces, with NetBridge's own helper and a stand-in for the core's side of
 its shared area. DHCP with NetBSD's client, pings in every direction, 1,472
 byte packets, a 3 MB download and a 1 MB upload compared, a change of the
 MiSTer's address, the MiSTer's own DHCP client on the TAP interface, an
-address set by hand in the guest, and that no frame
-reaches the network from another MAC than the MiSTer's: 17 checks, all pass,
+address set by hand in the guest, that the router hears of the guest without
+asking, and that no frame reaches the network from another MAC than the
+MiSTer's: 18 checks, all pass,
 also with the ARM program under qemu-user. On a MiSTer on Wi-Fi
 (25 December 2026, reported by the user) NetBSD 10.2 on the X68030MMU build gets
 its address by DHCP through it; speed and long use are not measured.

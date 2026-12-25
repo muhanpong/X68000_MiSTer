@@ -63,6 +63,8 @@ $G busybox httpd -f -p 80 -h "$W/gwww" & PIDS="$PIDS $!"; sleep 0.3
 ok "a machine of the network downloads 1 MB from the guest" "$L busybox wget -q -O $W/g http://$IP/g && cmp $W/g $W/gwww/g"
 ok "the MiSTer downloads it too" "$M busybox wget -q -O $W/g2 http://$IP/g && cmp $W/g2 $W/gwww/g"
 ok "the router knows the guest by the MiSTer's MAC" "ip -n ${T}_lan neigh show $IP | grep -i $WMAC"
+ip -n ${T}_lan neigh del $IP dev lan0; sleep 11
+ok "the router hears of it again without asking" "ip -n ${T}_lan neigh show $IP | grep -i $WMAC"
 ok "no frame from another MAC on the air" "[ -s $W/macs ] && ! grep -v $WMAC $W/macs"
 ip -n ${T}_mister addr del 192.168.77.57/24 dev wlan0; ip -n ${T}_mister addr add 192.168.77.60/24 dev wlan0; ip -n ${T}_mister route replace default via 192.168.77.1; sleep 6
 ok "still there after the MiSTer's address changed" "$G ping -c 3 -W 3 192.168.77.1"

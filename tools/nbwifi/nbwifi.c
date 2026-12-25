@@ -27,6 +27,7 @@
 #include <arpa/inet.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/if_packet.h>
 #include <linux/if_tun.h>
 #include <net/if.h>
 #include <net/if_arp.h>
@@ -168,6 +169,41 @@ static void proxy_arp(unsigned long req, uint32_t ip, const char *dev) {
 	if (ioctl(ctl, req, &r) < 0 && req == SIOCSARP) perror("nbwifi: proxy ARP");
 }
 
+/* Tell the gateway where the guest is, as a machine of its own would by asking
+ * for the gateway's address now and then.  Otherwise the gateway must ask once
+ * its own entry has aged, by a broadcast, which Wi-Fi may lose, and until it
+ * gets an answer nothing from the internet reaches the guest. */
+static void announce(void) {
+	struct sockaddr_ll a;
+	struct ifreq r;
+	char line[200], pa[64], ha[32], dev[32];
+	unsigned fl, m[6];
+	u8 f[28];
+	FILE *arp;
+	int s;
+	if (!guest_ip || !net.gw) return;
+	memset(&r, 0, sizeof r);
+	snprintf(r.ifr_name, IFNAMSIZ, "%s", net.ifname);
+	if (ioctl(ctl, SIOCGIFHWADDR, &r) < 0 || r.ifr_hwaddr.sa_family != ARPHRD_ETHER) return;
+	memset(&a, 0, sizeof a);
+	a.sll_family = AF_PACKET; a.sll_protocol = htons(0x0806); a.sll_halen = 6;
+	a.sll_ifindex = if_nametoindex(net.ifname);
+	memcpy(a.sll_addr, BCAST, 6);
+	arp = fopen("/proc/net/arp", "r");           /* to the gateway alone if its MAC is known */
+	while (arp && fgets(line, sizeof line, arp))
+		if (sscanf(line, "%63s %*x %x %31s %*s %31s", pa, &fl, ha, dev) == 4 && inet_addr(pa) == net.gw && (fl & ATF_COM) &&
+		    !strcmp(dev, net.ifname) && sscanf(ha, "%x:%x:%x:%x:%x:%x", m, m + 1, m + 2, m + 3, m + 4, m + 5) == 6)
+			for (int i = 0; i < 6; i++) a.sll_addr[i] = m[i];
+	if (arp) fclose(arp);
+	memcpy(f, "\x00\x01\x08\x00\x06\x04\x00\x01", 8);
+	memcpy(f + 8, r.ifr_hwaddr.sa_data, 6); memcpy(f + 14, &guest_ip, 4);
+	memset(f + 18, 0, 6); memcpy(f + 24, &net.gw, 4);
+	s = socket(AF_PACKET, SOCK_DGRAM, 0);
+	if (s < 0) return;
+	if (sendto(s, f, sizeof f, 0, (struct sockaddr *)&a, sizeof a) < 0 && errno != ENETDOWN) perror("nbwifi: announcement");
+	close(s);
+}
+
 static void set_guest(uint32_t ip) {
 	if (ip == guest_ip) return;
 	if (guest_ip) { proxy_arp(SIOCDARP, guest_ip, net.ifname); route(SIOCDELRT, guest_ip); }
@@ -175,6 +211,7 @@ static void set_guest(uint32_t ip) {
 	if (!ip) return;
 	route(SIOCADDRT, ip);
 	proxy_arp(SIOCSARP, ip, net.ifname);
+	announce();
 	say("the guest's address is", ip);
 }
 
@@ -379,12 +416,13 @@ int main(int argc, char **argv) {
 	strcpy(r.ifr_name, TAP_IF);
 	if (ioctl(ctl, SIOCGIFHWADDR, &r) == 0) memcpy(tap_mac, r.ifr_hwaddr.sa_data, 6);
 	say("ready on " TAP_IF, 0);
-	long last = -100000;
+	long last = -100000, told = 0;
 	while (!quit) {
 		struct pollfd p[2] = { { .fd = tap, .events = POLLIN }, { .fd = tun, .events = POLLIN } };
 		static u8 b[4096];
 		int n;
 		if (now_ms() - last >= 2000) { refresh(); last = now_ms(); }
+		if (now_ms() - told >= 10000) { announce(); told = now_ms(); }
 		poll(p, 2, 1000);
 		while ((n = read(tap, b, sizeof b)) > 0) from_guest(b, n);
 		while ((n = read(tun, b + 14, sizeof b - 14)) > 0) {
