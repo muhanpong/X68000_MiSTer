@@ -31,6 +31,7 @@ port(
 	wrreq		:out std_logic;
 	syncreq	:out std_logic;
 	sectaddr	:out std_logic_vector(8 downto 0);
+	lastsect	:out std_logic;	-- the command's last sector
 	rddat		:in std_logic_vector(7 downto 0);
 	wrdat		:out std_logic_vector(7 downto 0);
 	sectbusy	:in std_logic;
@@ -641,5 +642,6 @@ begin
 	
 	lba<=lbab;
 	sectaddr<=bytecount;
+	lastsect<='1' when sectcount=x"0001" else '0';
 
 end rtl;

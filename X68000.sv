@@ -83,6 +83,12 @@ localparam XMEM030 = 1;
 `else
 localparam XMEM030 = 0;
 `endif
+// ... and X68030_GVSD, all of the graphic VRAM in the SDRAM, none in block RAM (no build defines it)
+`ifdef X68030_GVSD
+localparam GVSD030 = 1;
+`else
+localparam GVSD030 = 0;
+`endif
 
 parameter CONF_STR = {
 `ifdef X68030
@@ -268,7 +274,8 @@ wire   [7:0] sd_rd;
 wire   [7:0] sd_wr;
 
 wire  [7:0] sd_ack;
-wire  [8:0] sd_buff_addr;
+wire [13:0] sd_buff_addr;
+wire  [5:0] sd_blk_cnt;		// blocks - 1: up to 8 blocks a request in the X68030MMU build, else 0
 wire  [7:0] sd_buff_dout;
 wire  [7:0] sd_buff_din;
 wire        sd_buff_wr;
@@ -294,6 +301,7 @@ hps_io #(.CONF_STR(CONF_STR), .PS2DIV(2400), .PS2WE(1), .VDNUM(8)) hps_io
 	.info(mt32_info_disp),
 
 	.sd_lba('{sd_lba,sd_lba,sd_lba,sd_lba,sd_lba,sd_lba,sd_lba,sd_lba}),
+	.sd_blk_cnt('{8{sd_blk_cnt}}),
 	.sd_rd(sd_rd),
 	.sd_wr(sd_wr),
 	.sd_ack(sd_ack),
@@ -799,7 +807,7 @@ wire [1:0] cpu030_speed = (status[79:78] == 2'd0) ? 2'd2 :
                           (status[79:78] == 2'd1) ? 2'd3 :
                           (status[79:78] == 2'd2) ? 2'd1 : 2'd0;
 
-X68K_top #(.CPU030(CPU030), .MMU030(MMU030), .NIC030(NIC030), .XMEM030(XMEM030)) X68K_top
+X68K_top #(.CPU030(CPU030), .MMU030(MMU030), .NIC030(NIC030), .XMEM030(XMEM030), .GVSD(GVSD030)) X68K_top
 (
 	.ramclk     (clk_ram),
 	.sysclk     (clk_sys),
@@ -876,10 +884,12 @@ X68K_top #(.CPU030(CPU030), .MMU030(MMU030), .NIC030(NIC030), .XMEM030(XMEM030))
 	.mist_wr(sd_wr),
 	.mist_ack(disk_mode ? {4'b0000, sd_ack[3:0]} : {sd_ack[7:5], sd_ack[4], sd_ack[3:2], |sd_ack[1:0], |sd_ack[1:0]}),
 
-	.mist_buffaddr(sd_buff_addr),
+	.mist_buffaddr(sd_buff_addr[8:0]),
+	.mist_buffaddrh(sd_buff_addr[11:9]),
 	.mist_buffdout(sd_buff_dout),
 	.mist_buffdin(sd_buff_din),
 	.mist_buffwr(sd_buff_wr),
+	.mist_blkcnt(sd_blk_cnt),
 
 	.pStrA(strA_tristate),		// tri-state logic is used on this signal, but SignalTap can't deal with this.
 	.pJoySelA(strA),				// non-tristate version of the line

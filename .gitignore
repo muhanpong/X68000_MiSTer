@@ -44,5 +44,6 @@ sim/ap030_cache_big/build/
 sim/alu/build/
 sim/x68030_scsi/build/
 sim/mounts/build/
+sim/scsi_wbuf/build/
 sim/scc/build/
 tools/nbwifi/nbwifi

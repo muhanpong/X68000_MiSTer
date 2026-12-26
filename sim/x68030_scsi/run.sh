@@ -4,7 +4,7 @@
 # (rtl/x68030/mb89352.v), the level-1 merger (x68030_int1.v) and diskemu
 # with LEAN 1 and SCSI0 1 as in the X68030 build.  See tb.cpp.
 # usage: run.sh [-v] [-x] IPLROM30.DAT   (or IPLROM30=... run.sh)
-#   LUN0_ONLY=1 run.sh ...: diskemu as in the X68030MMU build
+#   LUN0_ONLY=1 WBUF=1 run.sh ...: diskemu as in the X68030MMU build
 #   -v: each call, transfer and image access; -x: stop at the first failure
 # Needs ghdl (with synth), verilator 5.x, git (fetches Musashi), a C compiler,
 # python3.
@@ -15,6 +15,7 @@ HERE=$(pwd)
 R=$HERE/../../rtl
 B=${SIMDIR:-$HERE/build}
 LUN0_ONLY=${LUN0_ONLY:-0}
+WBUF=${WBUF:-0}
 export LUN0_ONLY
 MUSASHI_REV=313ebf1bd9f4d0d93341eb5ce21fd8a119e9dbdd
 mkdir -p "$B"
@@ -38,7 +39,7 @@ DEPS="$HERE/../diskemu/sim_altram.vhd $R/FDC/FDC_timing.vhd $R/LIB/CRCGENN.vhd $
 	$R/LIB/sftgen.vhd $R/FDC/fmmod.vhd $R/FDC/mfmmod.vhd $R/FDC/fmdem.vhd $R/FDC/mfmdem.vhd \
 	$R/diskemu/wrotecont.vhd $R/diskemu/sramcont.vhd $R/diskemu/sasidev.vhd \
 	$R/diskemu/tracktable.vhd $R/diskemu/mkgapsync.vhd $R/diskemu/FDemu.vhd $R/diskemu/diskemu.vhd"
-(cd "$B" && ghdl -a $G $DEPS && ghdl synth $G -gLEAN=1 -gSCSI0=1 -gLUN0_ONLY=$LUN0_ONLY --out=verilog diskemu > diskemu_ghdl.v 2> synth.log) \
+(cd "$B" && ghdl -a $G $DEPS && ghdl synth $G -gLEAN=1 -gSCSI0=1 -gLUN0_ONLY=$LUN0_ONLY -gWBUF=$WBUF --out=verilog diskemu > diskemu_ghdl.v 2> synth.log) \
 	|| { tail -20 "$B/synth.log"; exit 1; }
 # instance nets that GHDL named like a port or signal (see the script)
 python3 "$HERE/ghdl_dupnames.py" "$B/diskemu_ghdl.v" "$B/diskemu.v" > "$B/dupnames.log"
@@ -47,7 +48,7 @@ python3 "$HERE/ghdl_dupnames.py" "$B/diskemu_ghdl.v" "$B/diskemu.v" > "$B/dupnam
 verilator --cc --exe --build -j 4 -O2 +1364-2005ext+v -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTH -Wno-MULTIDRIVEN \
 	-GTICK=4 -GWAITMAX=22\'h3fff --top-module scsi_top --Mdir "$B/obj" -o Vscsi_top \
 	-CFLAGS "-O1 -I$B/Musashi -DLUN0_ONLY=$LUN0_ONLY" -LDFLAGS "$B/libmusashi.a -lm" \
-	"$HERE/scsi_top.v" "$R/x68030/mb89352.v" "$R/x68030/x68030_int1.v" "$B/diskemu.v" "$HERE/tb.cpp" \
+	"$HERE/scsi_top.v" "$R/x68030/mb89352.v" "$R/x68030/x68030_int1.v" "$R/x68030/scsi_wbuf.v" "$B/diskemu.v" "$HERE/tb.cpp" \
 	> "$B/build.log" 2>&1 || { grep -E "^%Error|error:" "$B/build.log" | head -20; exit 1; }
 
 "$B/obj/Vscsi_top" "$@"

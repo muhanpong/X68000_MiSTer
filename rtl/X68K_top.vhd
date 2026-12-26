@@ -119,6 +119,8 @@ port(
 	mist_buffdout	:in std_logic_vector(7 downto 0);
 	mist_buffdin	:out std_logic_vector(7 downto 0);
 	mist_buffwr		:in std_logic;
+	mist_blkcnt		:out std_logic_vector(5 downto 0);	--blocks - 1 of a request (only the MMU build asks for more than one)
+	mist_buffaddrh	:in std_logic_vector(2 downto 0)	:="000";	--byte address above mist_buffaddr
 
     -- DIP switch, Lamp ports
 	pDip       : in std_logic_vector( 3 downto 0);     -- 0=ON,  1=OFF(default on shipment)
@@ -1852,7 +1854,8 @@ generic(
 	LEAN			:integer	:=0;
 	SCSI0			:integer	:=0;
 	LUN0_ONLY		:integer	:=0;
-	SLOTSIZE		:integer	:=0
+	SLOTSIZE		:integer	:=0;
+	WBUF			:integer	:=0
 );
 port(
 
@@ -1960,6 +1963,8 @@ port(
 	mist_buffdout	:in std_logic_vector(7 downto 0);
 	mist_buffdin	:out std_logic_vector(7 downto 0);
 	mist_buffwr		:in std_logic;
+	mist_blkcnt		:out std_logic_vector(5 downto 0);
+	mist_buffaddrh	:in std_logic_vector(2 downto 0)	:="000";
 
 --common
 	initdone	:out std_logic;
@@ -5355,7 +5360,7 @@ begin
 	SASI_MSGf <= SASI_MSG;
 	SASI_RSTf <= SASI_RST;
 	
-	DISKE_D88	:diskemu generic map(FCFREQ,SCFREQ,10,CPU030,CPU030,MMU030,1) port map(	-- LEAN and SCSI0 in the X68030 build, LUN0_ONLY in its MMU build; SLOTSIZE
+	DISKE_D88	:diskemu generic map(FCFREQ,SCFREQ,10,CPU030,CPU030,MMU030,1,MMU030) port map(	-- LEAN and SCSI0 in the X68030 build, LUN0_ONLY and WBUF in its MMU build; SLOTSIZE
 
 	--SASI
 		sasi_din	=>SASI_H2C,
@@ -5461,6 +5466,8 @@ begin
 		mist_buffdout	=>mist_buffdout,
 		mist_buffdin	=>d88_mist_buffdin,
 		mist_buffwr		=>mist_buffwr,
+		mist_blkcnt		=>mist_blkcnt,
+		mist_buffaddrh	=>mist_buffaddrh,
 		
 	--common
 		initdone	=>d88_initdone,

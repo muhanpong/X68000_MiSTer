@@ -19,7 +19,10 @@ generic(
 	LUN0_ONLY		:integer	:=0;
 	-- 1 (every build): each slot's own image size, from mist_slotsize; 0:
 	-- mist_imgsize, the size of the image mounted last, whichever slot it is in
-	SLOTSIZE		:integer	:=0
+	SLOTSIZE		:integer	:=0;
+	-- 1 (X68030 MMU build): what the SCSI disks are sent goes through
+	-- scsi_wbuf (up to 8 blocks a request, no block read first); needs SCSI0
+	WBUF			:integer	:=0
 );
 port(
 
@@ -127,6 +130,9 @@ port(
 	mist_buffdout	:in std_logic_vector(7 downto 0);
 	mist_buffdin	:out std_logic_vector(7 downto 0);
 	mist_buffwr		:in std_logic;
+	-- WBUF: more blocks than one in a request
+	mist_blkcnt		:out std_logic_vector(5 downto 0);	-- blocks - 1
+	mist_buffaddrh	:in std_logic_vector(2 downto 0)	:="000";
 
 --common
 	initdone	:out std_logic;
@@ -512,6 +518,48 @@ signal	cur_slba		:std_logic_vector(31 downto 0);
 signal	s0_blk		:std_logic_vector(31 downto 0);	-- ID 0: SD block of sasi_lba
 signal	s0_baddr	:std_logic_vector(8 downto 0);	-- ID 0: byte in the SD block
 
+--WBUF
+signal	stgt_wrreqb	:std_logic;	-- a byte for the one-sector buffers
+signal	stgt_wrreqw	:std_logic;	-- a byte for scsi_wbuf
+signal	stgt_last	:std_logic;
+signal	stgt_free	:std_logic;
+signal	mist_wrb		:std_logic_vector(7 downto 0);	-- mist_wr of all but scsi_wbuf
+signal	swb_busy		:std_logic;
+signal	swb_req		:std_logic;
+signal	swb_act		:std_logic;	-- it has its turn at the image interface
+signal	swb_done		:std_logic;
+signal	swb_forget	:std_logic;	-- the sectors read before are no longer good
+signal	swb_wr		:std_logic_vector(7 downto 0);
+signal	swb_lba		:std_logic_vector(31 downto 0);
+signal	swb_cnt		:std_logic_vector(5 downto 0);
+signal	swb_addr		:std_logic_vector(11 downto 0);
+signal	swb_dat		:std_logic_vector(7 downto 0);
+
+component scsi_wbuf
+port(
+	clk		:in std_logic;
+	ce			:in std_logic;
+	rstn		:in std_logic;
+	wrreq		:in std_logic;
+	last		:in std_logic;
+	id			:in std_logic_vector(2 downto 0);
+	lba		:in std_logic_vector(31 downto 0);
+	off		:in std_logic_vector(8 downto 0);
+	wrdat		:in std_logic_vector(7 downto 0);
+	free		:in std_logic;
+	busy		:out std_logic;
+	req		:out std_logic;
+	grant		:in std_logic;
+	done		:out std_logic;
+	mist_wr	:out std_logic_vector(7 downto 0);
+	mist_lba	:out std_logic_vector(31 downto 0);
+	mist_blkcnt	:out std_logic_vector(5 downto 0);
+	mist_ack	:in std_logic_vector(7 downto 0);
+	mist_buffaddr	:in std_logic_vector(11 downto 0);
+	mist_buffdin	:out std_logic_vector(7 downto 0)
+);
+end component;
+
 --SRAM
 signal	lba_sram		:std_logic_vector(31 downto 0);
 signal	sram_bufwr	:std_logic;
@@ -654,6 +702,7 @@ port(
 	wrreq		:out std_logic;
 	syncreq	:out std_logic;
 	sectaddr	:out std_logic_vector(8 downto 0);
+	lastsect	:out std_logic;
 	rddat		:in std_logic_vector(7 downto 0);
 	wrdat		:out std_logic_vector(7 downto 0);
 	sectbusy	:in std_logic;
@@ -996,7 +1045,9 @@ begin
 				lmount:=mist_mounted;
 				case emustate is
 				when es_IDLE =>
-					if(sasirpend='1')then
+					if(WBUF/=0 and swb_act='1')then
+						null;	-- scsi_wbuf has the image interface
+					elsif(sasirpend='1')then
 						sasirpend:='0';
 						emustate<=es_sasi;
 						sasi_rdreq2<='1';
@@ -1154,6 +1205,7 @@ begin
 				lba_sasi5 when emustate=es_sasi5 else
 				lba_sram when emustate=es_sload else
 				lba_sram when emustate=es_ssave else
+				swb_lba when WBUF/=0 and swb_act='1' else
 				(others=>'0');
 
 	tblramsel<=	'0' when fdstate=fs_loadtbl0 else
@@ -1202,7 +1254,7 @@ begin
 				sbufstate<=ss_idle;
 				lba_fdd<=(others=>'0');
 				mist_rd(bit_fd1 downto bit_fd0)<=(others=>'0');
-				mist_wr(bit_fd1 downto bit_fd0)<=(others=>'0');
+				mist_wrb(bit_fd1 downto bit_fd0)<=(others=>'0');
 				cur_lba<=(others=>'1');
 				cur_unit<='0';
 				sbufwr<='0';
@@ -1215,9 +1267,9 @@ begin
 						if(img_addr(31 downto 9)/=cur_lba(22 downto 0) or img_unit/=cur_unit)then
 							if(wrote='1')then
 								if(img_unit='0')then
-									mist_wr(bit_fd0)<='1';
+									mist_wrb(bit_fd0)<='1';
 								else
-									mist_wr(bit_fd1)<='1';
+									mist_wrb(bit_fd1)<='1';
 								end if;
 								sbufstate<=ss_rwrite;
 							else
@@ -1239,9 +1291,9 @@ begin
 						else
 							if(wrote='1')then
 								if(cur_unit='0')then
-									mist_wr(bit_fd0)<='1';
+									mist_wrb(bit_fd0)<='1';
 								else
-									mist_wr(bit_fd1)<='1';
+									mist_wrb(bit_fd1)<='1';
 								end if;
 								sbufstate<=ss_write;
 							else
@@ -1259,16 +1311,16 @@ begin
 					elsif(img_sync='1')then
 						if(wrote='1')then
 							if(img_unit='0')then
-								mist_wr(bit_fd0)<='1';
+								mist_wrb(bit_fd0)<='1';
 							else
-								mist_wr(bit_fd1)<='1';
+								mist_wrb(bit_fd1)<='1';
 							end if;
 							sbufstate<=ss_sync;
 						end if;
 					end if;
 				when ss_rwrite =>
 					if(mist_ack(bit_fd0)='1')then
-						mist_wr(bit_fd1 downto bit_fd0)<="00";
+						mist_wrb(bit_fd1 downto bit_fd0)<="00";
 						sbufstate<=ss_rwrite2;
 					end if;
 				when ss_rwrite2 =>
@@ -1295,7 +1347,7 @@ begin
 					end if;
 				when ss_write =>
 					if(mist_ack(bit_fd0)='1')then
-						mist_wr(bit_fd1 downto bit_fd0)<="00";
+						mist_wrb(bit_fd1 downto bit_fd0)<="00";
 						sbufstate<=ss_write2;
 					end if;
 				when ss_write2 =>
@@ -1324,7 +1376,7 @@ begin
 					end if;
 				when ss_sync =>
 					if(mist_ack(bit_fd0)='1')then
-						mist_wr(bit_fd1 downto bit_fd0)<="00";
+						mist_wrb(bit_fd1 downto bit_fd0)<="00";
 						sbufstate<=ss_sync2;
 					end if;
 				when ss_sync2 =>
@@ -2576,7 +2628,8 @@ begin
 				   sasi4_sectrddat when stgt_id="100" else
 				   sasi5_sectrddat when stgt_id="101" else
 				   (others=>'0');
-	stgt_bufbusy	<= s0_bufbusy    when stgt_id="000" else
+	stgt_bufbusy	<= '1'           when WBUF/=0 and swb_busy='1' else
+				     s0_bufbusy    when stgt_id="000" else
 				     sasi2_bufbusy when stgt_id="010" else
 				     sasi3_bufbusy when stgt_id="011" else
 				     sasi4_bufbusy when stgt_id="100" else
@@ -2587,35 +2640,35 @@ begin
 	s0_sectaddr	<=stgt_sectaddr;
 	s0_wrdat	<=stgt_wrdat;
 	s0_rdreq	<=stgt_rdreq   when stgt_id="000" else '0';
-	s0_wrreq	<=stgt_wrreq   when stgt_id="000" else '0';
+	s0_wrreq	<=stgt_wrreqb  when stgt_id="000" else '0';
 	s0_syncreq	<=stgt_syncreq when stgt_id="000" else '0';
 
 	sasi2_lba	<=stgt_lba;
 	sasi2_sectaddr	<=stgt_sectaddr;
 	sasi2_sectwrdat	<=stgt_wrdat;
 	sasi2_rdreq	<=stgt_rdreq   when stgt_id="010" else '0';
-	sasi2_wrreq	<=stgt_wrreq   when stgt_id="010" else '0';
+	sasi2_wrreq	<=stgt_wrreqb  when stgt_id="010" else '0';
 	sasi2_syncreq	<=stgt_syncreq when stgt_id="010" else '0';
 
 	sasi3_lba	<=stgt_lba;
 	sasi3_sectaddr	<=stgt_sectaddr;
 	sasi3_sectwrdat	<=stgt_wrdat;
 	sasi3_rdreq	<=stgt_rdreq   when stgt_id="011" else '0';
-	sasi3_wrreq	<=stgt_wrreq   when stgt_id="011" else '0';
+	sasi3_wrreq	<=stgt_wrreqb  when stgt_id="011" else '0';
 	sasi3_syncreq	<=stgt_syncreq when stgt_id="011" else '0';
 
 	sasi4_lba	<=stgt_lba;
 	sasi4_sectaddr	<=stgt_sectaddr;
 	sasi4_sectwrdat	<=stgt_wrdat;
 	sasi4_rdreq	<=stgt_rdreq   when stgt_id="100" else '0';
-	sasi4_wrreq	<=stgt_wrreq   when stgt_id="100" else '0';
+	sasi4_wrreq	<=stgt_wrreqb  when stgt_id="100" else '0';
 	sasi4_syncreq	<=stgt_syncreq when stgt_id="100" else '0';
 
 	sasi5_lba	<=stgt_lba;
 	sasi5_sectaddr	<=stgt_sectaddr;
 	sasi5_sectwrdat	<=stgt_wrdat;
 	sasi5_rdreq	<=stgt_rdreq   when stgt_id="101" else '0';
-	sasi5_wrreq	<=stgt_wrreq   when stgt_id="101" else '0';
+	sasi5_wrreq	<=stgt_wrreqb  when stgt_id="101" else '0';
 	sasi5_syncreq	<=stgt_syncreq when stgt_id="101" else '0';
 
 	sasi_lba	<=s0_lba;
@@ -2631,6 +2684,52 @@ begin
 	sxs0_rdreq	<=s0_rdreq   when disk_mode='1' else '0';
 	sxs0_wrreq	<=s0_wrreq   when disk_mode='1' else '0';
 	sxs0_syncreq	<=s0_syncreq when disk_mode='1' else '0';
+
+	-- WBUF: scsi_wbuf takes every write in the D88 mode. In the XDF mode ID 0
+	-- is diskemu_misterFDC's (sxs0_*), with its own one-sector buffer.
+	stgt_wrreqb	<=stgt_wrreq when WBUF=0 or disk_mode='1' else '0';
+	stgt_wrreqw	<=stgt_wrreq when disk_mode='0' else '0';
+	stgt_free	<=not sasi1_bsy;
+	swb_act		<='1' when emustate=es_IDLE and swb_req='1' else '0';
+	swb_addr		<=mist_buffaddrh & mist_buffaddr;
+	WBUF0: if WBUF=0 generate
+		swb_busy		<='0';
+		swb_req		<='0';
+		swb_done		<='0';
+		swb_forget	<='0';
+		swb_wr		<=(others=>'0');
+		swb_lba		<=(others=>'0');
+		swb_cnt		<=(others=>'0');
+		swb_dat		<=(others=>'0');
+	end generate;
+	WBUF1: if WBUF/=0 generate
+		wbuf	:scsi_wbuf port map(
+			clk		=>sclk,
+			ce			=>sys_ce,
+			rstn		=>rstn,
+			wrreq		=>stgt_wrreqw,
+			last		=>stgt_last,
+			id			=>stgt_id,
+			lba		=>stgt_lba,
+			off		=>stgt_sectaddr,
+			wrdat		=>stgt_wrdat,
+			free		=>stgt_free,
+			busy		=>swb_busy,
+			req		=>swb_req,
+			grant		=>swb_act,
+			done		=>swb_done,
+			mist_wr	=>swb_wr,
+			mist_lba	=>swb_lba,
+			mist_blkcnt	=>swb_cnt,
+			mist_ack	=>mist_ack,
+			mist_buffaddr	=>swb_addr,
+			mist_buffdin	=>swb_dat
+		);
+		-- after a write, and after the XDF mode, where ID 0 is written elsewhere
+		swb_forget	<=swb_done or disk_mode;
+	end generate;
+	mist_wr		<=mist_wrb or swb_wr;
+	mist_blkcnt	<=swb_cnt when WBUF/=0 and swb_act='1' else (others=>'0');
 
 	sasi	:sasidev generic map(LUN0_ONLY) port map(
 		IDAT	=>sasi_din,
@@ -2654,6 +2753,7 @@ begin
 		wrreq		=>stgt_wrreq,
 		syncreq	=>stgt_syncreq,
 		sectaddr	=>stgt_sectaddr,
+		lastsect	=>stgt_last,
 		rddat		=>stgt_rddat,
 		wrdat		=>stgt_wrdat,
 		sectbusy	=>stgt_bufbusy,
@@ -2810,6 +2910,7 @@ begin
 						sasi5_bufodat	when emustate=es_sasi5 else
 						sram_bufout		when emustate=es_sload else
 						sram_bufout		when emustate=es_ssave else
+						swb_dat			when WBUF/=0 and swb_act='1' else
 						(others=>'0');
 
 	process(sclk,rstn)
@@ -2824,13 +2925,16 @@ begin
 				cur_slba<=(others=>'1');
 				wrote:='0';
 				mist_rd(bit_sasi)<='0';
-				mist_wr(bit_sasi)<='0';
+				mist_wrb(bit_sasi)<='0';
 				sasibufwr<='0';
 				sasidone<='0';
 				swait:=0;
 			elsif(sys_ce = '1')then
 				sasibufwr<='0';
 				sasidone<='0';
+				if(WBUF/=0 and swb_forget='1')then
+					cur_slba<=(others=>'1');
+				end if;
 				if(swait>0)then
 					swait:=swait-1;
 				else
@@ -2839,7 +2943,7 @@ begin
 						if(sasi_rdreq2='1')then
 							if(s0_blk(30 downto 0)/=cur_slba(30 downto 0))then
 								if(wrote='1')then
-									mist_wr(bit_sasi)<='1';
+									mist_wrb(bit_sasi)<='1';
 									sasibufstate<=ss_rwrite;
 								else
 									cur_slba<=s0_blk;
@@ -2857,7 +2961,7 @@ begin
 								sasidone<='1';
 							else
 								if(wrote='1')then
-									mist_wr(bit_sasi)<='1';
+									mist_wrb(bit_sasi)<='1';
 									sasibufstate<=ss_write;
 								else
 									cur_slba<=s0_blk;
@@ -2869,7 +2973,7 @@ begin
 							end if;
 						elsif(sasi_syreq2='1')then
 							if(wrote='1')then
-								mist_wr(bit_sasi)<='1';
+								mist_wrb(bit_sasi)<='1';
 								sasibufstate<=ss_sync;
 							else
 								sasidone<='1';
@@ -2877,7 +2981,7 @@ begin
 						end if;
 					when ss_rwrite =>
 						if(mist_ack(bit_sasi)='1')then
-							mist_wr(bit_sasi)<='0';
+							mist_wrb(bit_sasi)<='0';
 							sasibufstate<=ss_rwrite2;
 						end if;
 					when ss_rwrite2 =>
@@ -2901,7 +3005,7 @@ begin
 						end if;
 					when ss_write =>
 						if(mist_ack(bit_sasi)='1')then
-							mist_wr(bit_sasi)<='0';
+							mist_wrb(bit_sasi)<='0';
 							sasibufstate<=ss_write2;
 						end if;
 					when ss_write2 =>
@@ -2927,7 +3031,7 @@ begin
 						end if;
 					when ss_sync =>
 						if(mist_ack(bit_sasi)='1')then
-							mist_wr(bit_sasi)<='0';
+							mist_wrb(bit_sasi)<='0';
 							sasibufstate<=ss_sync2;
 						end if;
 					when ss_sync2 =>
@@ -2962,10 +3066,10 @@ begin
 	mist_rd(bit_sasi3)<=sxsi_mist_rd(1);
 	mist_rd(bit_sasi4)<=sxsi_mist_rd(2);
 	mist_rd(bit_sasi5)<=sxsi_mist_rd(3);
-	mist_wr(bit_sasi2)<=sxsi_mist_wr(0);
-	mist_wr(bit_sasi3)<=sxsi_mist_wr(1);
-	mist_wr(bit_sasi4)<=sxsi_mist_wr(2);
-	mist_wr(bit_sasi5)<=sxsi_mist_wr(3);
+	mist_wrb(bit_sasi2)<=sxsi_mist_wr(0);
+	mist_wrb(bit_sasi3)<=sxsi_mist_wr(1);
+	mist_wrb(bit_sasi4)<=sxsi_mist_wr(2);
+	mist_wrb(bit_sasi5)<=sxsi_mist_wr(3);
 
 
 	process(sclk,rstn)
@@ -3152,13 +3256,16 @@ begin
 				cur_slba2<=(others=>'1');
 				wrote:='0';
 				mist_rd(bit_sasi2)<='0';
-				mist_wr(bit_sasi2)<='0';
+				mist_wrb(bit_sasi2)<='0';
 				sasi2bufwr<='0';
 				sasidone2<='0';
 				swait:=0;
 			elsif(sys_ce = '1')then
 				sasi2bufwr<='0';
 				sasidone2<='0';
+				if(WBUF/=0 and swb_forget='1')then
+					cur_slba2<=(others=>'1');
+				end if;
 				if(swait>0)then
 					swait:=swait-1;
 				else
@@ -3167,7 +3274,7 @@ begin
 						if(sasi2_rdreq2='1')then
 							if(sasi2_lba/=cur_slba2)then
 								if(wrote='1')then
-									mist_wr(bit_sasi2)<='1';
+									mist_wrb(bit_sasi2)<='1';
 									sasibufstate2<=ss_rwrite;
 								else
 									cur_slba2<=sasi2_lba;
@@ -3186,7 +3293,7 @@ begin
 								sasidone2<='1';
 							else
 								if(wrote='1')then
-									mist_wr(bit_sasi2)<='1';
+									mist_wrb(bit_sasi2)<='1';
 									sasibufstate2<=ss_write;
 								else
 									cur_slba2<=sasi2_lba;
@@ -3198,7 +3305,7 @@ begin
 							end if;
 						elsif(sasi2_syreq2='1')then
 							if(wrote='1')then
-								mist_wr(bit_sasi2)<='1';
+								mist_wrb(bit_sasi2)<='1';
 								sasibufstate2<=ss_sync;
 							else
 								sasidone2<='1';
@@ -3206,7 +3313,7 @@ begin
 						end if;
 					when ss_rwrite =>
 						if(mist_ack(bit_sasi2)='1')then
-							mist_wr(bit_sasi2)<='0';
+							mist_wrb(bit_sasi2)<='0';
 							sasibufstate2<=ss_rwrite2;
 						end if;
 					when ss_rwrite2 =>
@@ -3230,7 +3337,7 @@ begin
 						end if;
 					when ss_write =>
 						if(mist_ack(bit_sasi2)='1')then
-							mist_wr(bit_sasi2)<='0';
+							mist_wrb(bit_sasi2)<='0';
 							sasibufstate2<=ss_write2;
 						end if;
 					when ss_write2 =>
@@ -3256,7 +3363,7 @@ begin
 						end if;
 					when ss_sync =>
 						if(mist_ack(bit_sasi2)='1')then
-							mist_wr(bit_sasi2)<='0';
+							mist_wrb(bit_sasi2)<='0';
 							sasibufstate2<=ss_sync2;
 						end if;
 					when ss_sync2 =>
@@ -3285,13 +3392,16 @@ begin
 				cur_slba3<=(others=>'1');
 				wrote:='0';
 				mist_rd(bit_sasi3)<='0';
-				mist_wr(bit_sasi3)<='0';
+				mist_wrb(bit_sasi3)<='0';
 				sasi3bufwr<='0';
 				sasidone3<='0';
 				swait:=0;
 			elsif(sys_ce = '1')then
 				sasi3bufwr<='0';
 				sasidone3<='0';
+				if(WBUF/=0 and swb_forget='1')then
+					cur_slba3<=(others=>'1');
+				end if;
 				if(swait>0)then
 					swait:=swait-1;
 				else
@@ -3300,7 +3410,7 @@ begin
 						if(sasi3_rdreq2='1')then
 							if(sasi3_lba/=cur_slba3)then
 								if(wrote='1')then
-									mist_wr(bit_sasi3)<='1';
+									mist_wrb(bit_sasi3)<='1';
 									sasibufstate3<=ss_rwrite;
 								else
 									cur_slba3<=sasi3_lba;
@@ -3319,7 +3429,7 @@ begin
 								sasidone3<='1';
 							else
 								if(wrote='1')then
-									mist_wr(bit_sasi3)<='1';
+									mist_wrb(bit_sasi3)<='1';
 									sasibufstate3<=ss_write;
 								else
 									cur_slba3<=sasi3_lba;
@@ -3331,7 +3441,7 @@ begin
 							end if;
 						elsif(sasi3_syreq2='1')then
 							if(wrote='1')then
-								mist_wr(bit_sasi3)<='1';
+								mist_wrb(bit_sasi3)<='1';
 								sasibufstate3<=ss_sync;
 							else
 								sasidone3<='1';
@@ -3339,7 +3449,7 @@ begin
 						end if;
 					when ss_rwrite =>
 						if(mist_ack(bit_sasi3)='1')then
-							mist_wr(bit_sasi3)<='0';
+							mist_wrb(bit_sasi3)<='0';
 							sasibufstate3<=ss_rwrite2;
 						end if;
 					when ss_rwrite2 =>
@@ -3363,7 +3473,7 @@ begin
 						end if;
 					when ss_write =>
 						if(mist_ack(bit_sasi3)='1')then
-							mist_wr(bit_sasi3)<='0';
+							mist_wrb(bit_sasi3)<='0';
 							sasibufstate3<=ss_write2;
 						end if;
 					when ss_write2 =>
@@ -3389,7 +3499,7 @@ begin
 						end if;
 					when ss_sync =>
 						if(mist_ack(bit_sasi3)='1')then
-							mist_wr(bit_sasi3)<='0';
+							mist_wrb(bit_sasi3)<='0';
 							sasibufstate3<=ss_sync2;
 						end if;
 					when ss_sync2 =>
@@ -3418,13 +3528,16 @@ begin
 				cur_slba4<=(others=>'1');
 				wrote:='0';
 				mist_rd(bit_sasi4)<='0';
-				mist_wr(bit_sasi4)<='0';
+				mist_wrb(bit_sasi4)<='0';
 				sasi4bufwr<='0';
 				sasidone4<='0';
 				swait:=0;
 			elsif(sys_ce = '1')then
 				sasi4bufwr<='0';
 				sasidone4<='0';
+				if(WBUF/=0 and swb_forget='1')then
+					cur_slba4<=(others=>'1');
+				end if;
 				if(swait>0)then
 					swait:=swait-1;
 				else
@@ -3433,7 +3546,7 @@ begin
 						if(sasi4_rdreq2='1')then
 							if(sasi4_lba/=cur_slba4)then
 								if(wrote='1')then
-									mist_wr(bit_sasi4)<='1';
+									mist_wrb(bit_sasi4)<='1';
 									sasibufstate4<=ss_rwrite;
 								else
 									cur_slba4<=sasi4_lba;
@@ -3452,7 +3565,7 @@ begin
 								sasidone4<='1';
 							else
 								if(wrote='1')then
-									mist_wr(bit_sasi4)<='1';
+									mist_wrb(bit_sasi4)<='1';
 									sasibufstate4<=ss_write;
 								else
 									cur_slba4<=sasi4_lba;
@@ -3464,7 +3577,7 @@ begin
 							end if;
 						elsif(sasi4_syreq2='1')then
 							if(wrote='1')then
-								mist_wr(bit_sasi4)<='1';
+								mist_wrb(bit_sasi4)<='1';
 								sasibufstate4<=ss_sync;
 							else
 								sasidone4<='1';
@@ -3472,7 +3585,7 @@ begin
 						end if;
 					when ss_rwrite =>
 						if(mist_ack(bit_sasi4)='1')then
-							mist_wr(bit_sasi4)<='0';
+							mist_wrb(bit_sasi4)<='0';
 							sasibufstate4<=ss_rwrite2;
 						end if;
 					when ss_rwrite2 =>
@@ -3496,7 +3609,7 @@ begin
 						end if;
 					when ss_write =>
 						if(mist_ack(bit_sasi4)='1')then
-							mist_wr(bit_sasi4)<='0';
+							mist_wrb(bit_sasi4)<='0';
 							sasibufstate4<=ss_write2;
 						end if;
 					when ss_write2 =>
@@ -3522,7 +3635,7 @@ begin
 						end if;
 					when ss_sync =>
 						if(mist_ack(bit_sasi4)='1')then
-							mist_wr(bit_sasi4)<='0';
+							mist_wrb(bit_sasi4)<='0';
 							sasibufstate4<=ss_sync2;
 						end if;
 					when ss_sync2 =>
@@ -3551,13 +3664,16 @@ begin
 				cur_slba5<=(others=>'1');
 				wrote:='0';
 				mist_rd(bit_sasi5)<='0';
-				mist_wr(bit_sasi5)<='0';
+				mist_wrb(bit_sasi5)<='0';
 				sasi5bufwr<='0';
 				sasidone5<='0';
 				swait:=0;
 			elsif(sys_ce = '1')then
 				sasi5bufwr<='0';
 				sasidone5<='0';
+				if(WBUF/=0 and swb_forget='1')then
+					cur_slba5<=(others=>'1');
+				end if;
 				if(swait>0)then
 					swait:=swait-1;
 				else
@@ -3566,7 +3682,7 @@ begin
 						if(sasi5_rdreq2='1')then
 							if(sasi5_lba/=cur_slba5)then
 								if(wrote='1')then
-									mist_wr(bit_sasi5)<='1';
+									mist_wrb(bit_sasi5)<='1';
 									sasibufstate5<=ss_rwrite;
 								else
 									cur_slba5<=sasi5_lba;
@@ -3585,7 +3701,7 @@ begin
 								sasidone5<='1';
 							else
 								if(wrote='1')then
-									mist_wr(bit_sasi5)<='1';
+									mist_wrb(bit_sasi5)<='1';
 									sasibufstate5<=ss_write;
 								else
 									cur_slba5<=sasi5_lba;
@@ -3597,7 +3713,7 @@ begin
 							end if;
 						elsif(sasi5_syreq2='1')then
 							if(wrote='1')then
-								mist_wr(bit_sasi5)<='1';
+								mist_wrb(bit_sasi5)<='1';
 								sasibufstate5<=ss_sync;
 							else
 								sasidone5<='1';
@@ -3605,7 +3721,7 @@ begin
 						end if;
 					when ss_rwrite =>
 						if(mist_ack(bit_sasi5)='1')then
-							mist_wr(bit_sasi5)<='0';
+							mist_wrb(bit_sasi5)<='0';
 							sasibufstate5<=ss_rwrite2;
 						end if;
 					when ss_rwrite2 =>
@@ -3629,7 +3745,7 @@ begin
 						end if;
 					when ss_write =>
 						if(mist_ack(bit_sasi5)='1')then
-							mist_wr(bit_sasi5)<='0';
+							mist_wrb(bit_sasi5)<='0';
 							sasibufstate5<=ss_write2;
 						end if;
 					when ss_write2 =>
@@ -3655,7 +3771,7 @@ begin
 						end if;
 					when ss_sync =>
 						if(mist_ack(bit_sasi5)='1')then
-							mist_wr(bit_sasi5)<='0';
+							mist_wrb(bit_sasi5)<='0';
 							sasibufstate5<=ss_sync2;
 						end if;
 					when ss_sync2 =>
@@ -3691,7 +3807,7 @@ begin
 		done		=>sramdone,
 
 		mist_rd	=>mist_rd(bit_sram),
-		mist_wr	=>mist_wr(bit_sram),
+		mist_wr	=>mist_wrb(bit_sram),
 		mist_ack	=>mist_ack(bit_sram),
 
 		mist_lba		=>lba_sram,

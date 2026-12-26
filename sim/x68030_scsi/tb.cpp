@@ -58,6 +58,7 @@ static struct {
 	int st, slot, i, cnt;
 	bool wr;
 	uint32_t blk;
+	int n;			// bytes
 	int nrd, nwr;
 } md;
 
@@ -71,6 +72,7 @@ static void media_step() {
 		md.slot = n;
 		md.wr = !((top->mist_rd >> n) & 1);
 		md.blk = top->mist_lba;
+		md.n = 512 * (top->mist_blkcnt + 1);
 		top->mist_ack |= 1 << n;
 		if (verbose) printf("  media: %s slot %d block %u\n", md.wr ? "write" : "read", n, md.blk);
 		if (md.wr) { md.st = 3; md.i = 0; md.cnt = 0; md.nwr++; }
@@ -91,7 +93,7 @@ static void media_step() {
 		case 3:
 			top->mist_buffwr = 0;
 			md.cnt = 0;
-			if (++md.i == 512) { md.st = 4; md.cnt = 8; top->mist_ack &= ~(1 << md.slot); }
+			if (++md.i == md.n) { md.st = 4; md.cnt = 8; top->mist_ack &= ~(1 << md.slot); }
 			break;
 		}
 		break; }
@@ -102,7 +104,7 @@ static void media_step() {
 			uint32_t off = md.blk * 512 + md.i;
 			if (off < d.size()) d[off] = top->mist_buffdin;
 			md.cnt = 0;
-			if (++md.i == 512) { md.st = 5; md.cnt = 200; }
+			if (++md.i == md.n) { md.st = 5; md.cnt = 200; }
 		}
 		break; }
 	case 5:
