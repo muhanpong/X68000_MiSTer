@@ -27,7 +27,9 @@ port(
 	ram_ce  :in std_logic := '1';
 	rclk	:in std_logic;
 	sys_ce  :in std_logic := '1';
-	rstn	:in std_logic
+	rstn	:in std_logic;
+
+	full	:out std_logic		-- fillrange: every word is written (0 without it)
 );
 end cacheext;
 
@@ -175,6 +177,8 @@ begin
 	end generate;
 
 	busy<='0';
+
+	full<=fr_cnt(awidth) when fillrange/=0 else '0';
 
 	rd<=	(rdb and (not clr) and mask) when masken='1' else (rdb and (not clr));
 end rtl;

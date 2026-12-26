@@ -9,7 +9,13 @@ generic(
 	brblocks	:integer	:=4;
 	refint	:integer	:=3;
 	refcnt	:integer	:=64;
-	brfill	:integer	:=0		-- 1: block-read fill flags as runs (cacheext fillrange), for area
+	brfill	:integer	:=0;		-- 1: block-read fill flags as runs (cacheext fillrange), for area
+	-- 1: a read-modify-write starts only when the address has been there for a
+	-- clock, or its block has all the words. The fill flag of a word
+	-- (brcache_ext) comes a clock after its address: with a master that gives
+	-- the address and the strobes together (x68030_cpu), the flag of the address
+	-- before it let the read take a word that the block read had not brought yet.
+	rmwchk	:integer	:=0
 );
 port(
 	b_addr	:in std_logic_vector(awidth-1 downto 0);
@@ -162,6 +168,7 @@ signal	bwaddr0		:std_logic_vector(awidth-brsize-1 downto 0);
 signal	bwaddr1		:std_logic_vector(awidth-brsize-1 downto 0);
 signal	bwaddr_sel	:std_logic_vector(awidth-brsize-1 downto 0);
 signal	brcache_ext	:std_logic_vector(brblocks-1 downto 0);
+signal	brcache_full	:std_logic_vector(brblocks-1 downto 0);
 signal	brcache_busyv:std_logic_vector(brblocks-1 downto 0);
 signal	brcache_busy:std_logic;
 signal	bwcache_busy0:std_logic;
@@ -204,6 +211,7 @@ signal	brwdatl		:std_logic_vector(7 downto 0);
 signal	b_wdatm		:std_logic_vector(15 downto 0);
 signal	b_rdatb		:std_logic_vector(15 downto 0);
 signal	brmwack		:std_logic;
+signal	b_addr_q	:std_logic_vector(brsize-1 downto 0);
 signal	braddrnone	:std_logic;
 signal	bcreadno	:integer range 0 to brblocks-1;
 signal	bcread		:std_logic;
@@ -389,7 +397,9 @@ port(
 	ram_ce  :in std_logic := '1';
 	rclk	:in std_logic;
 	sys_ce  :in std_logic := '1';
-	rstn	:in std_logic
+	rstn	:in std_logic;
+
+	full	:out std_logic
 );
 end component;
 
@@ -1278,7 +1288,7 @@ begin
 	bfaddr<=b_addr(brsize-1 downto 0);
 
 	bcgen	:for i in 0 to brblocks-1 generate
-		brcache_extF0	:cacheext generic map(brsize,1,brfill) port map(ramaddrrc(brsize-1 downto 0),brcache_extwr(i),brcache_clr(i),brcache_busyv(i),bfaddr,brcache_ext(i),'1',rclk, ram_ce, sclk, sys_ce, rstn);
+		brcache_extF0	:cacheext generic map(brsize,1,brfill) port map(ramaddrrc(brsize-1 downto 0),brcache_extwr(i),brcache_clr(i),brcache_busyv(i),bfaddr,brcache_ext(i),'1',rclk, ram_ce, sclk, sys_ce, rstn, brcache_full(i));
 		BRcache0h:CACHEMEMN generic map(brsize,8)port map(ramaddrrc(brsize-1 downto 0),b_addr(brsize-1 downto 0),rclk,sclk,brwdath,b_wdatm(15 downto 8),brwr(i),brwrb(i)(1) and ram_ce,open,brdath(i));
 		BRcache0l:CACHEMEMN generic map(brsize,8)port map(ramaddrrc(brsize-1 downto 0),b_addr(brsize-1 downto 0),rclk,sclk,brwdatl,b_wdatm(7 downto 0),brwr(i),brwrb(i)(0) and ram_ce,open,brdatl(i));
 	end generate;
@@ -1472,7 +1482,8 @@ begin
 				when rmw_IDLE =>
 					tmp:='0';
 					for i in 0 to brblocks-1 loop
-						if(braddr(i)=('0' & b_addr(awidth-1 downto brsize)) and brcache_ext(i)='1')then
+						if(braddr(i)=('0' & b_addr(awidth-1 downto brsize)) and brcache_ext(i)='1' and
+						   (rmwchk=0 or brcache_full(i)='1' or b_addr_q=b_addr(brsize-1 downto 0)))then
 							tmp:='1';
 						end if;
 					end loop;
@@ -1497,6 +1508,16 @@ begin
 		end if;
 	end process;
 	
+	gen_rmwchk: if rmwchk/=0 generate
+		process(sclk)begin
+			if rising_edge(sclk) then
+				if (sys_ce = '1') then
+					b_addr_q<=b_addr(brsize-1 downto 0);
+				end if;
+			end if;
+		end process;
+	end generate;
+
 	brmwack<='1' when rmw_state=rmw_WRITE else '0';
 			
 	--vrcawr<=b_cwr0 or b_cwr1;
