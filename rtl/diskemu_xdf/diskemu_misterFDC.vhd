@@ -696,6 +696,7 @@ begin
 						fdc_punit<=fdc_cunit;
 						if(fdc_lba=cur_flba and fdc_cunit=fdc_lunit)then
 							fdcbufwr<='1';
+							wrote:='1';
 							fdcdone<='1';
 						else
 							if(wrote='1')then
@@ -1023,6 +1024,7 @@ begin
 					elsif(sasi_wrreq2='1')then
 						if(s0_blk=cur_slba(S0BW-1 downto 0))then
 							sasibufwr<='1';
+							wrote:='1';
 							sasidone<='1';
 						else
 							if(wrote='1')then

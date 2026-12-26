@@ -2958,6 +2958,7 @@ begin
 						elsif(sasi_wrreq2='1')then
 							if(s0_blk(30 downto 0)=cur_slba(30 downto 0))then
 								sasibufwr<='1';
+								wrote:='1';
 								sasidone<='1';
 							else
 								if(wrote='1')then
