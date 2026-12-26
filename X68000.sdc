@@ -39,6 +39,18 @@ set_multicycle_path -to {emu:emu|X68K_top:X68K_top|sprram:spmem|bgvram:*} -hold 
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|vaddr*} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -setup 2
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|vaddr*} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -hold 1
 
+# vaddr has two clocks into the registers that take the screen's requests:
+# vreqsync's (the graphic planes, for cachecont and gvram_ctrl) and tvram_ddr's
+# t*_first and t*_good. They pass a request on only when it was the same at two
+# edges, so what the memory controllers' state machines see comes from
+# registers and has the usual one clock.
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|vaddr*} -to {emu:emu|X68K_top:X68K_top|vreqsync:*|*} -end -setup 2
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|vaddr*} -to {emu:emu|X68K_top:X68K_top|vreqsync:*|*} -end -hold 1
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|vaddr*} -to {emu:emu|X68K_top:X68K_top|tvram_ddr:TVRAM_DDR_I|t?_first*} -end -setup 2
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|vaddr*} -to {emu:emu|X68K_top:X68K_top|tvram_ddr:TVRAM_DDR_I|t?_first*} -end -hold 1
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|vaddr*} -to {emu:emu|X68K_top:X68K_top|tvram_ddr:TVRAM_DDR_I|t?_good*} -end -setup 2
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|vaddr*} -to {emu:emu|X68K_top:X68K_top|tvram_ddr:TVRAM_DDR_I|t?_good*} -end -hold 1
+
 set_false_path -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|cacheext:*|srclk}
 
 # YM3802 interpolator clock-enable paths

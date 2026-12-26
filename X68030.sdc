@@ -17,13 +17,17 @@ set_false_path -from {*|CACHEMEMWN:*|*~PORT_B_WRITE_ENABLE_REG}
 # clock or more before the frame start event that resets vaddr (two
 # synchronizer registers against three).
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|x68k_native_crtc:CRTC|field_sync[1]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -setup 2
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|x68k_native_crtc:CRTC|field_sync[1]} -to {emu:emu|X68K_top:X68K_top|vreqsync:*|*} -end -setup 2
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|x68k_native_crtc:CRTC|field_sync[1]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -hold 1
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|x68k_native_crtc:CRTC|field_sync[1]} -to {emu:emu|X68K_top:X68K_top|vreqsync:*|*} -end -hold 1
 
 # vidcont's scroll latches (t/g0-g3 _voffset_lat) load only at vpstart and
 # hcomp, the clock edges at which vaddr changes, and are added to vaddrmod in
 # the next line's address: the same two clocks into cachecont as vaddr.
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|*_voffset_lat[*]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -setup 2
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|*_voffset_lat[*]} -to {emu:emu|X68K_top:X68K_top|vreqsync:*|*} -end -setup 2
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|*_voffset_lat[*]} -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|*} -end -hold 1
+set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|*_voffset_lat[*]} -to {emu:emu|X68K_top:X68K_top|vreqsync:*|*} -end -hold 1
 
 # X68030MMU build: the memory above 16 MB. tvram_ddr's xm_dout (80 MHz) is
 # written before xm_done rises, and x68030_xmem (40 MHz) takes it into rdata

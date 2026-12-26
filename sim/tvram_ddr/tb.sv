@@ -8,6 +8,10 @@
 // video line is checked against the reference. While a video line is held,
 // CPU writes and copies into it must invalidate it and the refill must bring
 // the new data.
+//
+// With LATE defined, what the module is asked arrives as the timing constraints
+// allow (up to two rclk): at the first rclk edge after a change each bit is
+// still the old one or already the new one, at random; at the second it is new.
 `timescale 1ns/1ps
 
 module CACHEMEMWN #(parameter awidth = 8, parameter ramtype = "AUTO") (
@@ -63,14 +67,32 @@ module tb;
 	logic [63:0] nic_din = 0, nic_dout;
 	logic [7:0]  nic_be = 0;
 
+	// what the module sees of what it is asked
+	localparam NQ = 18+16+1+2+2+16 + 17+17+4+1 + 17+17 + 29+1+1+64+8;
+	wire  [NQ-1:0] asked = {cpu_addr, cpu_wdat, cpu_rd, cpu_wr, cpu_rmw, cpu_rmwmask, cpy_src, cpy_dst, cpy_plane, cpy_req,
+	                        t0_addr[21:6], t0_rd, t1_addr[21:6], t1_rd, nic_addr, nic_rd, nic_we, nic_din, nic_be};
+	logic [NQ-1:0] seen = '0;
+`ifdef LATE
+	logic [NQ-1:0] prior = '0, coin;
+	always @(negedge rclk) begin
+		for (int i = 0; i < NQ; i++) coin[i] = 1'($urandom);
+		seen = asked ^ ((asked ^ prior) & coin); prior = asked;
+	end
+`else
+	always_comb seen = asked;
+`endif
+	wire [17:0] q_addr; wire [15:0] q_wdat, q_mask, q_t0, q_t1; wire [1:0] q_wr, q_rmw; wire q_rd, q_creq, q_t0r, q_t1r, q_nrd, q_nwe;
+	wire [16:0] q_src, q_dst; wire [3:0] q_plane; wire [28:0] q_naddr; wire [63:0] q_ndin; wire [7:0] q_nbe;
+	assign {q_addr, q_wdat, q_rd, q_wr, q_rmw, q_mask, q_src, q_dst, q_plane, q_creq, q_t0, q_t0r, q_t1, q_t1r, q_naddr, q_nrd, q_nwe, q_ndin, q_nbe} = seen;
+
 	tvram_ddr #(.DOUT_REG(DOUT_REG)) dut (
 		.rclk(rclk), .vclk(vclk), .ram_ce(1'b1), .rst_n(rst_n),
-		.cpu_addr(cpu_addr), .cpu_wdat(cpu_wdat), .cpu_rd(cpu_rd), .cpu_wr(cpu_wr),
-		.cpu_rmw(cpu_rmw), .cpu_rmwmask(cpu_rmwmask), .cpu_rdat(cpu_rdat), .cpu_ack(cpu_ack),
-		.cpy_src(cpy_src), .cpy_dst(cpy_dst), .cpy_plane(cpy_plane), .cpy_req(cpy_req), .cpy_ack(cpy_ack),
-		.t0_addr(t0_addr), .t0_rd(t0_rd), .t0_rdat0(t0_rdat0), .t0_rdat1(t0_rdat1), .t0_rdat2(t0_rdat2), .t0_rdat3(t0_rdat3),
-		.t1_addr(t1_addr), .t1_rd(t1_rd), .t1_rdat0(t1_rdat0), .t1_rdat1(t1_rdat1), .t1_rdat2(t1_rdat2), .t1_rdat3(t1_rdat3),
-		.nic_addr(nic_addr), .nic_rd(nic_rd), .nic_we(nic_we), .nic_din(nic_din), .nic_be(nic_be), .nic_dout(nic_dout), .nic_done(nic_done),
+		.cpu_addr(q_addr), .cpu_wdat(q_wdat), .cpu_rd(q_rd), .cpu_wr(q_wr),
+		.cpu_rmw(q_rmw), .cpu_rmwmask(q_mask), .cpu_rdat(cpu_rdat), .cpu_ack(cpu_ack),
+		.cpy_src(q_src), .cpy_dst(q_dst), .cpy_plane(q_plane), .cpy_req(q_creq), .cpy_ack(cpy_ack),
+		.t0_addr({q_t0, t0_addr[5:0]}), .t0_rd(q_t0r), .t0_rdat0(t0_rdat0), .t0_rdat1(t0_rdat1), .t0_rdat2(t0_rdat2), .t0_rdat3(t0_rdat3),
+		.t1_addr({q_t1, t1_addr[5:0]}), .t1_rd(q_t1r), .t1_rdat0(t1_rdat0), .t1_rdat1(t1_rdat1), .t1_rdat2(t1_rdat2), .t1_rdat3(t1_rdat3),
+		.nic_addr(q_naddr), .nic_rd(q_nrd), .nic_we(q_nwe), .nic_din(q_ndin), .nic_be(q_nbe), .nic_dout(nic_dout), .nic_done(nic_done),
 		.DDRAM_CLK(DDRAM_CLK), .DDRAM_BURSTCNT(DDRAM_BURSTCNT), .DDRAM_ADDR(DDRAM_ADDR), .DDRAM_DIN(DDRAM_DIN),
 		.DDRAM_BE(DDRAM_BE), .DDRAM_RD(DDRAM_RD), .DDRAM_WE(DDRAM_WE), .DDRAM_DOUT(DDRAM_DOUT),
 		.DDRAM_DOUT_READY(DDRAM_DOUT_READY), .DDRAM_BUSY(DDRAM_BUSY));
@@ -222,7 +244,7 @@ module tb;
 			ref_m[widx] = merge(ref_m[widx], {4{want}}, 8'({be[1], be[0]}) << (lane*2));
 		end
 		cpu_rd = 0; cpu_wr = 0; cpu_rmw = 0;
-		clk(1 + rnd(3));
+		clk(2 + rnd(3));                                 // the 40 MHz side has it down for a clock of its own or more
 	endtask
 
 	task automatic copy_op();

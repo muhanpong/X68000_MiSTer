@@ -119,8 +119,6 @@ module tvram_ddr #(
 	logic        fill_t1 = 1'b0;
 	logic [5:0]  fill_count = 6'd0;
 
-	wire t0_miss = t0_rd && (!t0_valid || t0_tag != t0_addr[21:6]);
-	wire t1_miss = t1_rd && (!t1_valid || t1_tag != t1_addr[21:6]);
 
 	// DOUT_REG: the HPS port's read data and valid flag are taken on the falling
 	// edge, then on the rising edge, one rclk later as with a single register.
@@ -218,6 +216,68 @@ module tvram_ddr #(
 		            {2{plane[1]}}, {2{plane[0]}}};
 	endfunction
 
+	// What the other side of this port wants comes from logic that has up to
+	// two rclk to settle (X68000.sdc: the 40 MHz side's signals, and the video's
+	// with the mode registers in them). The state machine looks at every rclk
+	// and is one-hot: if some of its bits saw a request and others not yet, no
+	// state would be left and the port, the text screen with it, would stop for
+	// good. So it sees them through registers:
+	// * the video's request when it was the same at two edges;
+	// * the others' strobes once registered: when the state machine acts on one,
+	//   the address and data given with it (or before) have had their two rclk;
+	//   and not twice for one strobe: _low says that it was down in between.
+	logic [16:0] t0_first = 17'd0, t0_good = 17'd0;
+	logic [16:0] t1_first = 17'd0, t1_good = 17'd0;
+	logic        c_rd = 1'b0, c_low = 1'b1;
+	logic [1:0]  c_wr = 2'd0, c_rmw = 2'd0;
+	logic        c_cpy = 1'b0;
+	wire         c_req = c_rd || (|c_wr) || (|c_rmw);
+	wire         c_go  = c_low && !cpu_done;
+`ifdef X68030_NIC
+	logic        n_rd = 1'b0, n_we = 1'b0, n_low = 1'b1;
+`endif
+`ifdef X68030_XMEM
+	logic        m_rd = 1'b0, m_we = 1'b0, m_low = 1'b1;
+`endif
+	always_ff @(posedge rclk) begin
+		t0_first <= {t0_rd, t0_addr[21:6]};
+		t1_first <= {t1_rd, t1_addr[21:6]};
+		if (t0_first == {t0_rd, t0_addr[21:6]}) t0_good <= t0_first;
+		if (t1_first == {t1_rd, t1_addr[21:6]}) t1_good <= t1_first;
+		c_rd  <= cpu_rd;
+		c_wr  <= cpu_wr;
+		c_rmw <= cpu_rmw;
+		c_cpy <= cpy_req;
+		if (!c_req) c_low <= 1'b1;
+		else if (state == S_IDLE && next_cpu) c_low <= 1'b0;
+`ifdef X68030_NIC
+		n_rd <= nic_rd;
+		n_we <= nic_we;
+		if (!n_rd && !n_we) n_low <= 1'b1;
+		else if (state == S_IDLE && next_nic) n_low <= 1'b0;
+`endif
+`ifdef X68030_XMEM
+		m_rd <= xm_rd;
+		m_we <= xm_we;
+		if (!m_rd && !m_we) m_low <= 1'b1;
+		else if (state == S_IDLE && next_xm) m_low <= 1'b0;
+`endif
+	end
+
+	wire t0_miss = t0_good[16] && (!t0_valid || t0_tag != t0_good[15:0]);
+	wire t1_miss = t1_good[16] && (!t1_valid || t1_tag != t1_good[15:0]);
+	// what S_IDLE takes, in this order
+	wire next_vid = t0_miss || t1_miss || cpy_pending;
+	wire next_cpu = !next_vid && c_go && c_req;
+`ifdef X68030_XMEM
+	wire next_xm  = !next_vid && !next_cpu && m_low && !xm_done && (m_rd || m_we);
+`else
+	wire next_xm  = 1'b0;
+`endif
+`ifdef X68030_NIC
+	wire next_nic = !next_vid && !next_cpu && !next_xm && n_low && !nic_done && (n_rd || n_we);
+`endif
+
 	assign DDRAM_CLK = rclk;
 `ifndef X68030_NIC
 	assign nic_dout = 64'd0;
@@ -262,7 +322,7 @@ module tvram_ddr #(
 `ifdef X68030_NIC
 			if (!nic_rd && !nic_we) nic_done <= 1'b0;
 `endif
-			if (!cpy_req)
+			if (!c_cpy)
 				cpy_seen <= 1'b0;
 			else if (!cpy_seen) begin
 				cpy_seen    <= 1'b1;
@@ -291,27 +351,27 @@ module tvram_ddr #(
 				DDRAM_WE <= 1'b0;
 
 				if (t0_miss) begin
-					t0_tag         <= t0_addr[21:6];
+					t0_tag         <= t0_good[15:0];
 					t0_valid       <= 1'b0;
 					fill_t0        <= 1'b1;
-					fill_t1        <= t1_miss && (t1_addr[21:6] == t0_addr[21:6]);
-					if (t1_miss && (t1_addr[21:6] == t0_addr[21:6])) begin
-						t1_tag   <= t0_addr[21:6];
+					fill_t1        <= t1_miss && (t1_good[15:0] == t0_good[15:0]);
+					if (t1_miss && (t1_good[15:0] == t0_good[15:0])) begin
+						t1_tag   <= t0_good[15:0];
 						t1_valid <= 1'b0;
 					end
 					fill_count      <= 6'd0;
-					DDRAM_ADDR      <= DDR_BASE | {13'd0, t0_addr[15:6], 6'd0};
+					DDRAM_ADDR      <= DDR_BASE | {13'd0, t0_good[9:0], 6'd0};
 					DDRAM_BURSTCNT  <= 8'd64;
 					DDRAM_BE        <= 8'hff;
 					DDRAM_RD        <= 1'b1;
 					state            <= S_VID_CMD;
 				end else if (t1_miss) begin
-					t1_tag         <= t1_addr[21:6];
+					t1_tag         <= t1_good[15:0];
 					t1_valid       <= 1'b0;
 					fill_t0        <= 1'b0;
 					fill_t1        <= 1'b1;
 					fill_count     <= 6'd0;
-					DDRAM_ADDR     <= DDR_BASE | {13'd0, t1_addr[15:6], 6'd0};
+					DDRAM_ADDR     <= DDR_BASE | {13'd0, t1_good[9:0], 6'd0};
 					DDRAM_BURSTCNT <= 8'd64;
 					DDRAM_BE       <= 8'hff;
 					DDRAM_RD       <= 1'b1;
@@ -326,7 +386,7 @@ module tvram_ddr #(
 					state           <= S_CPY_RD_CMD;
 					if (t0_valid && t0_tag[9:0] == cpy_dst_l[10:1]) t0_valid <= 1'b0;
 					if (t1_valid && t1_tag[9:0] == cpy_dst_l[10:1]) t1_valid <= 1'b0;
-				end else if (!cpu_done && (|cpu_rmw)) begin
+				end else if (c_go && (|c_rmw)) begin
 					cpu_lane       <= cpu_addr[1:0];
 					cpu_wdat_l     <= cpu_wdat;
 					cpu_mask_l     <= cpu_rmwmask;
@@ -336,14 +396,14 @@ module tvram_ddr #(
 					DDRAM_BE       <= 8'hff;
 					DDRAM_RD       <= 1'b1;
 					state           <= S_CPU_RMW_RD_CMD;
-				end else if (!cpu_done && cpu_rd) begin
+				end else if (c_go && c_rd) begin
 					cpu_lane       <= cpu_addr[1:0];
 					DDRAM_ADDR     <= DDR_BASE | {13'd0, cpu_addr[17:2]};
 					DDRAM_BURSTCNT <= 8'd1;
 					DDRAM_BE       <= 8'hff;
 					DDRAM_RD       <= 1'b1;
 					state           <= S_CPU_RD_CMD;
-				end else if (!cpu_done && (|cpu_wr)) begin
+				end else if (c_go && (|c_wr)) begin
 					cpu_lane       <= cpu_addr[1:0];
 					cpu_wdat_l     <= cpu_wdat;
 					cpu_be_l       <= cpu_wr;
@@ -354,26 +414,26 @@ module tvram_ddr #(
 					if (t1_valid && t1_tag[9:0] == cpu_addr[17:8]) t1_valid <= 1'b0;
 				end
 `ifdef X68030_XMEM
-				else if (!xm_done && (xm_rd || xm_we)) begin
+				else if (next_xm) begin
 					DDRAM_ADDR     <= xm_addr;
-					DDRAM_BURSTCNT <= xm_rd ? 8'd2 : 8'd1;
+					DDRAM_BURSTCNT <= m_rd ? 8'd2 : 8'd1;
 					DDRAM_DIN      <= xm_din;
-					DDRAM_BE       <= xm_rd ? 8'hff : xm_be;
-					DDRAM_RD       <= xm_rd;
-					DDRAM_WE       <= !xm_rd;
+					DDRAM_BE       <= m_rd ? 8'hff : xm_be;
+					DDRAM_RD       <= m_rd;
+					DDRAM_WE       <= !m_rd;
 					xm_second      <= 1'b0;
-					state           <= xm_rd ? S_XM_RD_CMD : S_XM_WR_CMD;
+					state           <= m_rd ? S_XM_RD_CMD : S_XM_WR_CMD;
 				end
 `endif
 `ifdef X68030_NIC
-				else if (!nic_done && (nic_rd || nic_we)) begin
+				else if (next_nic) begin
 					DDRAM_ADDR     <= nic_addr;
 					DDRAM_BURSTCNT <= 8'd1;
 					DDRAM_DIN      <= nic_din;
-					DDRAM_BE       <= nic_rd ? 8'hff : nic_be;
-					DDRAM_RD       <= nic_rd;
-					DDRAM_WE       <= !nic_rd;
-					state           <= nic_rd ? S_NIC_RD_CMD : S_NIC_WR_CMD;
+					DDRAM_BE       <= n_rd ? 8'hff : nic_be;
+					DDRAM_RD       <= n_rd;
+					DDRAM_WE       <= !n_rd;
+					state           <= n_rd ? S_NIC_RD_CMD : S_NIC_WR_CMD;
 				end
 `endif
 			end

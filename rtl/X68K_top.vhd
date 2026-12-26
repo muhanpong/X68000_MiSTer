@@ -729,6 +729,33 @@ signal	gvclr_caddr		:std_logic_vector(RAMAWIDTH-2 downto 8);
 signal	gvclr_timer		:integer range 0 to 1023;
 signal	mc_g0_caddr		:std_logic_vector(RAMAWIDTH-2 downto 8);
 signal	mc_g0_clear		:std_logic;
+-- the screen's requests as the memory controllers get them (vreqsync)
+signal	sg00_addr	:std_logic_vector(RAMAWIDTH-2 downto 0);
+signal	sg00_rd		:std_logic;
+signal	sg01_addr	:std_logic_vector(RAMAWIDTH-2 downto 0);
+signal	sg01_rd		:std_logic;
+signal	sg02_addr	:std_logic_vector(RAMAWIDTH-2 downto 0);
+signal	sg02_rd		:std_logic;
+signal	sg03_addr	:std_logic_vector(RAMAWIDTH-2 downto 0);
+signal	sg03_rd		:std_logic;
+signal	sg10_addr	:std_logic_vector(RAMAWIDTH-2 downto 0);
+signal	sg10_rd		:std_logic;
+signal	sg11_addr	:std_logic_vector(RAMAWIDTH-2 downto 0);
+signal	sg11_rd		:std_logic;
+signal	sg12_addr	:std_logic_vector(RAMAWIDTH-2 downto 0);
+signal	sg12_rd		:std_logic;
+signal	sg13_addr	:std_logic_vector(RAMAWIDTH-2 downto 0);
+signal	sg13_rd		:std_logic;
+signal	sg0_caddr	:std_logic_vector(RAMAWIDTH-2 downto 8);
+signal	sg0_clear	:std_logic;
+signal	sg1_caddr	:std_logic_vector(RAMAWIDTH-2 downto 8);
+signal	sg1_clear	:std_logic;
+signal	sg2_caddr	:std_logic_vector(RAMAWIDTH-2 downto 8);
+signal	sg2_clear	:std_logic;
+signal	sg3_caddr	:std_logic_vector(RAMAWIDTH-2 downto 8);
+signal	sg3_clear	:std_logic;
+signal	vreq_d,vreq_q	:std_logic_vector(8*(RAMAWIDTH-9)-1 downto 0);
+signal	vclr_d,vclr_q	:std_logic_vector(4*(RAMAWIDTH-8)-1 downto 0);
 
 -- Canonical GVRAM split by physical word address: A17=0 BRAM, A17=1 SDRAM.
 signal	gv_is_gvram : std_logic;
@@ -1108,6 +1135,20 @@ component fx68k
 	);
 end component;
 
+
+component vreqsync
+generic(
+	n	:integer	:=8;
+	w	:integer	:=16
+);
+port(
+	d		:in std_logic_vector(n*w-1 downto 0);
+	q		:out std_logic_vector(n*w-1 downto 0);
+	clk	:in std_logic;
+	ce		:in std_logic := '1';
+	rstn	:in std_logic
+);
+end component;
 
 component  memcont
 generic(
@@ -3514,8 +3555,49 @@ begin
 	            mem_ram_ack;
 
 	gv_all <= '1' when GVSD /= 0 else '0';
-	mc_g0_caddr <= gvclr_caddr when gvclr_active='1' else g0_caddr;
-	mc_g0_clear <= '1' when gvclr_active='1' else g0_clear;
+	-- a line's address (RAMAWIDTH-2 downto 9) and its enable, per request; the low
+	-- bits only address what has been fetched
+	vreq_d <= g13_rd & g13_addr(RAMAWIDTH-2 downto 9) &
+	          g12_rd & g12_addr(RAMAWIDTH-2 downto 9) &
+	          g11_rd & g11_addr(RAMAWIDTH-2 downto 9) &
+	          g10_rd & g10_addr(RAMAWIDTH-2 downto 9) &
+	          g03_rd & g03_addr(RAMAWIDTH-2 downto 9) &
+	          g02_rd & g02_addr(RAMAWIDTH-2 downto 9) &
+	          g01_rd & g01_addr(RAMAWIDTH-2 downto 9) &
+	          g00_rd & g00_addr(RAMAWIDTH-2 downto 9);
+	VREQS :vreqsync generic map(8,RAMAWIDTH-9) port map(vreq_d,vreq_q,ramclk,ram_ce,mem_rstn);
+	sg00_addr <= vreq_q(0*(RAMAWIDTH-9)+RAMAWIDTH-11 downto 0*(RAMAWIDTH-9)) & g00_addr(8 downto 0);
+	sg00_rd <= vreq_q(0*(RAMAWIDTH-9)+RAMAWIDTH-10);
+	sg01_addr <= vreq_q(1*(RAMAWIDTH-9)+RAMAWIDTH-11 downto 1*(RAMAWIDTH-9)) & g01_addr(8 downto 0);
+	sg01_rd <= vreq_q(1*(RAMAWIDTH-9)+RAMAWIDTH-10);
+	sg02_addr <= vreq_q(2*(RAMAWIDTH-9)+RAMAWIDTH-11 downto 2*(RAMAWIDTH-9)) & g02_addr(8 downto 0);
+	sg02_rd <= vreq_q(2*(RAMAWIDTH-9)+RAMAWIDTH-10);
+	sg03_addr <= vreq_q(3*(RAMAWIDTH-9)+RAMAWIDTH-11 downto 3*(RAMAWIDTH-9)) & g03_addr(8 downto 0);
+	sg03_rd <= vreq_q(3*(RAMAWIDTH-9)+RAMAWIDTH-10);
+	sg10_addr <= vreq_q(4*(RAMAWIDTH-9)+RAMAWIDTH-11 downto 4*(RAMAWIDTH-9)) & g10_addr(8 downto 0);
+	sg10_rd <= vreq_q(4*(RAMAWIDTH-9)+RAMAWIDTH-10);
+	sg11_addr <= vreq_q(5*(RAMAWIDTH-9)+RAMAWIDTH-11 downto 5*(RAMAWIDTH-9)) & g11_addr(8 downto 0);
+	sg11_rd <= vreq_q(5*(RAMAWIDTH-9)+RAMAWIDTH-10);
+	sg12_addr <= vreq_q(6*(RAMAWIDTH-9)+RAMAWIDTH-11 downto 6*(RAMAWIDTH-9)) & g12_addr(8 downto 0);
+	sg12_rd <= vreq_q(6*(RAMAWIDTH-9)+RAMAWIDTH-10);
+	sg13_addr <= vreq_q(7*(RAMAWIDTH-9)+RAMAWIDTH-11 downto 7*(RAMAWIDTH-9)) & g13_addr(8 downto 0);
+	sg13_rd <= vreq_q(7*(RAMAWIDTH-9)+RAMAWIDTH-10);
+	vclr_d <= g3_clear & g3_caddr &
+	          g2_clear & g2_caddr &
+	          g1_clear & g1_caddr &
+	          g0_clear & g0_caddr;
+	VCLRS :vreqsync generic map(4,RAMAWIDTH-8) port map(vclr_d,vclr_q,ramclk,ram_ce,mem_rstn);
+	sg0_caddr <= vclr_q(0*(RAMAWIDTH-8)+RAMAWIDTH-10 downto 0*(RAMAWIDTH-8));
+	sg0_clear <= vclr_q(0*(RAMAWIDTH-8)+RAMAWIDTH-9);
+	sg1_caddr <= vclr_q(1*(RAMAWIDTH-8)+RAMAWIDTH-10 downto 1*(RAMAWIDTH-8));
+	sg1_clear <= vclr_q(1*(RAMAWIDTH-8)+RAMAWIDTH-9);
+	sg2_caddr <= vclr_q(2*(RAMAWIDTH-8)+RAMAWIDTH-10 downto 2*(RAMAWIDTH-8));
+	sg2_clear <= vclr_q(2*(RAMAWIDTH-8)+RAMAWIDTH-9);
+	sg3_caddr <= vclr_q(3*(RAMAWIDTH-8)+RAMAWIDTH-10 downto 3*(RAMAWIDTH-8));
+	sg3_clear <= vclr_q(3*(RAMAWIDTH-8)+RAMAWIDTH-9);
+
+	mc_g0_caddr <= gvclr_caddr when gvclr_active='1' else sg0_caddr;
+	mc_g0_clear <= '1' when gvclr_active='1' else sg0_clear;
 
 
 	RAM	:memcont generic map(
@@ -3556,40 +3638,40 @@ begin
 		b_cpy		=>'0',
 		b_cack		=>open,
 
-		g00_addr	=>g00_addr,
-		g00_rd		=>g00_rd and (g00_addr(17) or gv_all),
+		g00_addr	=>sg00_addr,
+		g00_rd		=>sg00_rd and (sg00_addr(17) or gv_all),
 		g00_rdat	=>sdram_g00_rdat,
 		--g00_ack		=>g00_ack,
 
-		g01_addr	=>g01_addr,
-		g01_rd		=>g01_rd and (g01_addr(17) or gv_all),
+		g01_addr	=>sg01_addr,
+		g01_rd		=>sg01_rd and (sg01_addr(17) or gv_all),
 		g01_rdat	=>sdram_g01_rdat,
 		--g01_ack		=>g01_ack,
 
-		g02_addr	=>g02_addr,
-		g02_rd		=>g02_rd and (g02_addr(17) or gv_all),
+		g02_addr	=>sg02_addr,
+		g02_rd		=>sg02_rd and (sg02_addr(17) or gv_all),
 		g02_rdat	=>sdram_g02_rdat,
 
-		g03_addr	=>g03_addr,
-		g03_rd		=>g03_rd and (g03_addr(17) or gv_all),
+		g03_addr	=>sg03_addr,
+		g03_rd		=>sg03_rd and (sg03_addr(17) or gv_all),
 		g03_rdat	=>sdram_g03_rdat,
 
-		g10_addr	=>g10_addr,
-		g10_rd		=>g10_rd and (g10_addr(17) or gv_all),
+		g10_addr	=>sg10_addr,
+		g10_rd		=>sg10_rd and (sg10_addr(17) or gv_all),
 		g10_rdat	=>sdram_g10_rdat,
 		--g10_ack		=>g10_ack,
 
-		g11_addr	=>g11_addr,
-		g11_rd		=>g11_rd and (g11_addr(17) or gv_all),
+		g11_addr	=>sg11_addr,
+		g11_rd		=>sg11_rd and (sg11_addr(17) or gv_all),
 		g11_rdat	=>sdram_g11_rdat,
 		--g11_ack		=>g11_ack,
 
-		g12_addr	=>g12_addr,
-		g12_rd		=>g12_rd and (g12_addr(17) or gv_all),
+		g12_addr	=>sg12_addr,
+		g12_rd		=>sg12_rd and (sg12_addr(17) or gv_all),
 		g12_rdat	=>sdram_g12_rdat,
 
-		g13_addr	=>g13_addr,
-		g13_rd		=>g13_rd and (g13_addr(17) or gv_all),
+		g13_addr	=>sg13_addr,
+		g13_rd		=>sg13_rd and (sg13_addr(17) or gv_all),
 		g13_rdat	=>sdram_g13_rdat,
 
 		t0_addr		=>t0_addr,
@@ -3611,14 +3693,14 @@ begin
 		g0_caddr	=>mc_g0_caddr,
 		g0_clear	=>mc_g0_clear and (mc_g0_caddr(17) or gv_all),
 
-		g1_caddr	=>g1_caddr,
-		g1_clear	=>g1_clear and (g1_caddr(17) or gv_all),
+		g1_caddr	=>sg1_caddr,
+		g1_clear	=>sg1_clear and (sg1_caddr(17) or gv_all),
 
-		g2_caddr	=>g2_caddr,
-		g2_clear	=>g2_clear and (g2_caddr(17) or gv_all),
+		g2_caddr	=>sg2_caddr,
+		g2_clear	=>sg2_clear and (sg2_caddr(17) or gv_all),
 
-		g3_caddr	=>g3_caddr,
-		g3_clear	=>g3_clear and (g3_caddr(17) or gv_all),
+		g3_caddr	=>sg3_caddr,
+		g3_clear	=>sg3_clear and (sg3_caddr(17) or gv_all),
 
 		gmode		=>vr_GR_CMODE,
 
@@ -3705,46 +3787,46 @@ begin
 
 	GGVB: if GVSD = 0 generate
 	GVRAM_CTRL_I : gvram_ctrl generic map(RAMAWIDTH-1, CPU030) port map(	-- X68030: per-plane fill address copies
-		g00_addr  => g00_addr,
-		g00_rd    => g00_rd and (not g00_addr(17)),
+		g00_addr  => sg00_addr,
+		g00_rd    => sg00_rd and (not sg00_addr(17)),
 		g00_rdat  => bram_g00_rdat,
 		g00_ack   => open,
-		g01_addr  => g01_addr,
-		g01_rd    => g01_rd and (not g01_addr(17)),
+		g01_addr  => sg01_addr,
+		g01_rd    => sg01_rd and (not sg01_addr(17)),
 		g01_rdat  => bram_g01_rdat,
 		g01_ack   => open,
-		g02_addr  => g02_addr,
-		g02_rd    => g02_rd and (not g02_addr(17)),
+		g02_addr  => sg02_addr,
+		g02_rd    => sg02_rd and (not sg02_addr(17)),
 		g02_rdat  => bram_g02_rdat,
 		g02_ack   => open,
-		g03_addr  => g03_addr,
-		g03_rd    => g03_rd and (not g03_addr(17)),
+		g03_addr  => sg03_addr,
+		g03_rd    => sg03_rd and (not sg03_addr(17)),
 		g03_rdat  => bram_g03_rdat,
 		g03_ack   => open,
-		g10_addr  => g10_addr,
-		g10_rd    => g10_rd and (not g10_addr(17)),
+		g10_addr  => sg10_addr,
+		g10_rd    => sg10_rd and (not sg10_addr(17)),
 		g10_rdat  => bram_g10_rdat,
 		g10_ack   => open,
-		g11_addr  => g11_addr,
-		g11_rd    => g11_rd and (not g11_addr(17)),
+		g11_addr  => sg11_addr,
+		g11_rd    => sg11_rd and (not sg11_addr(17)),
 		g11_rdat  => bram_g11_rdat,
 		g11_ack   => open,
-		g12_addr  => g12_addr,
-		g12_rd    => g12_rd and (not g12_addr(17)),
+		g12_addr  => sg12_addr,
+		g12_rd    => sg12_rd and (not sg12_addr(17)),
 		g12_rdat  => bram_g12_rdat,
 		g12_ack   => open,
-		g13_addr  => g13_addr,
-		g13_rd    => g13_rd and (not g13_addr(17)),
+		g13_addr  => sg13_addr,
+		g13_rd    => sg13_rd and (not sg13_addr(17)),
 		g13_rdat  => bram_g13_rdat,
 		g13_ack   => open,
 		g0_caddr  => mc_g0_caddr,
 		g0_clear  => mc_g0_clear and (not mc_g0_caddr(17)),
-		g1_caddr  => g1_caddr,
-		g1_clear  => g1_clear and (not g1_caddr(17)),
-		g2_caddr  => g2_caddr,
-		g2_clear  => g2_clear and (not g2_caddr(17)),
-		g3_caddr  => g3_caddr,
-		g3_clear  => g3_clear and (not g3_caddr(17)),
+		g1_caddr  => sg1_caddr,
+		g1_clear  => sg1_clear and (not sg1_caddr(17)),
+		g2_caddr  => sg2_caddr,
+		g2_clear  => sg2_clear and (not sg2_caddr(17)),
+		g3_caddr  => sg3_caddr,
+		g3_clear  => sg3_clear and (not sg3_caddr(17)),
 		cpu_addr    => ram_addr(17 downto 0),
 		cpu_wdat    => ram_wdat,
 		cpu_rdat    => gv_cpu_rdat,
