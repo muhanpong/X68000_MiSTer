@@ -626,7 +626,7 @@ begin
 			cur_flba<=(others=>'1');
 			wrote:='0';
 			mist_rd(bit_fd1 downto bit_fd0)<=(others=>'0');
-			mist_wr(bit_fd0 downto bit_fd0)<=(others=>'0');
+			mist_wr(bit_fd1 downto bit_fd0)<=(others=>'0');
 			fdcbufwr<='0';
 			fdcdone<='0';
 			swait:=0;

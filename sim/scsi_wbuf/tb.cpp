@@ -28,7 +28,7 @@ static int maxbad = 12;
 
 // ------------------------------------------------ the MiSTer program
 static struct { int st, wait, n, i, op, disk, blks; uint32_t lba; std::vector<uint8_t> buf; bool strobe; } h;
-static bool hps_idle() { return h.st == 0; }
+static bool verbose;
 static uint16_t dout_;
 static void spi(uint16_t v) { t->hps_din = v; t->hps_strobe = 1; h.wait = 5 + rnd(6); }
 static void hps() {
@@ -47,6 +47,7 @@ static void hps() {
 	case 3: spi(0); h.st = 4; break;
 	case 4: h.lba = dout_; spi(0); h.st = 5; break;
 	case 5: h.lba |= dout_ << 16; t->hps_enable = 0; h.wait = 4 + rnd(200); h.st = 6;
+		if (verbose) printf("%10.3f ms %s disk %d block %u, %d\n", tk / 40e3, h.op == 2 ? "write" : "read", h.disk, h.lba, h.blks);
 		nreq += h.op == 2; nrdreq += h.op == 1; if (h.op == 2) { nblk += h.blks; maxblk = std::max<long>(maxblk, h.blks); }
 		if (((size_t)h.lba + h.blks) * 512 > img[h.disk].size()) BAD("request for disk %d block %u, %d blocks", h.disk, h.lba, h.blks);
 		if (h.op == 1 && h.blks != 1) BAD("a read of %d blocks", h.blks);
@@ -97,7 +98,7 @@ static void cmp_img(int id, uint32_t lba, int n, const char *w) {
 	}
 }
 static bool strict;						// the image must hold the data at the status already
-static void quiet() { wait_ce(50); do tick(); while (!hps_idle()); wait_ce(60); do tick(); while (!hps_idle()); }
+static void quiet() { for (int i = 0; i < 400; i++) { tick(); if (t->pending) i = 0; } }
 static void rd(int id, uint32_t lba, int n) {
 	select(id); cdb(8, lba, n); int s = slot(id); checks++;
 	for (int i = 0; i < n; i++) {
@@ -146,7 +147,7 @@ static void fcmp(const char *w) {
 }
 static bool rest;							// wait after each command
 int main(int argc, char **argv) {
-	setvbuf(stdout, 0, _IOLBF, 0);
+	setvbuf(stdout, 0, _IOLBF, 0); verbose = getenv("V");
 	int N = argc > 1 ? atoi(argv[1]) : 300; rs += argc > 2 ? strtoull(argv[2], 0, 0) * 0x9E3779B97F4A7C15ull : 0;
 	mode = argc > 3 ? atoi(argv[3]) : WB; rest = argc > 4; strict = mode == WB; bool aborts = strict; bool fd = mode == XDF;
 	if (mode == SASI) { bs = 256; NS = NB * 2; }

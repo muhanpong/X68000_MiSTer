@@ -12,6 +12,7 @@ module top (
 	input  [31:0] fdsize,
 	input   [1:0] f_unit, input [6:0] f_track, input f_head, input [4:0] f_sect, input [9:0] f_addr, input [7:0] f_wdat,
 	input         f_rd, f_wr, f_sync, output f_busy, output [7:0] f_rdat,
+	output        pending,	// a request to the MiSTer, or its transfer
 	input  [15:0] hps_din, input hps_strobe, hps_enable, output [15:0] hps_dout
 );
 wire [31:0] sd_lba; wire [7:0] sd_rd, sd_wr, sd_ack; wire [13:0] sd_buff_addr; wire [5:0] sd_blk_cnt;
@@ -25,6 +26,8 @@ assign HPS_BUS[45:38] = 8'd0;
 assign EXT_BUS[15:0] = 16'd0;
 assign EXT_BUS[32] = 1'b0;
 assign hps_dout = HPS_BUS[15:0];
+
+assign pending = |sd_rd | |sd_wr | |sd_ack;
 
 localparam CONF_STR = "TEST;;";
 hps_io #(.CONF_STR(CONF_STR), .VDNUM(8)) hps_io (
