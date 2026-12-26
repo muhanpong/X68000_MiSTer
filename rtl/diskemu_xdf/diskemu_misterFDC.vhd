@@ -1445,14 +1445,17 @@ begin
 					if(dim_hdr_active='1')then
 						dim_hdr_active:='0';
 						fdc_indiskb(dim_hdr_drv)<='1';
-					else
+					elsif(fdrpend="00" and fdwpend="00" and fdspend="00")then
 						fdc_bufbusy<='0';
 					end if;
 					emustate<=es_IDLE;
 				end if;
 			when es_sasi =>
 				if(sasidone='1')then
-					sasi_bufbusy<='0';
+					-- not while the next command's request waits already: its first byte would be passed over
+					if(sasirpend='0' and sasiwpend='0' and sasispend='0')then
+						sasi_bufbusy<='0';
+					end if;
 					emustate<=es_IDLE;
 				end if;
 			when es_sload | es_ssave =>

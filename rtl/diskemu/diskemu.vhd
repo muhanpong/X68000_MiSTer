@@ -1160,27 +1160,38 @@ begin
 					end if;
 				when es_sasi =>
 					if(sasidone='1')then
-						sasi_bufbusy<='0';
+						-- not while the next command's request waits already: its first byte would be passed over
+						if(sasirpend='0' and sasiwpend='0' and sasispend='0')then
+							sasi_bufbusy<='0';
+						end if;
 						emustate<=es_IDLE;
 					end if;
 				when es_sasi2 =>
 					if(sasidone2='1')then
-						sasi2_bufbusy<='0';
+						if(sasirpend2='0' and sasiwpend2='0' and sasispend2='0')then
+							sasi2_bufbusy<='0';
+						end if;
 						emustate<=es_IDLE;
 					end if;
 				when es_sasi3 =>
 					if(sasidone3='1')then
-						sasi3_bufbusy<='0';
+						if(sasirpend3='0' and sasiwpend3='0' and sasispend3='0')then
+							sasi3_bufbusy<='0';
+						end if;
 						emustate<=es_IDLE;
 					end if;
 				when es_sasi4 =>
 					if(sasidone4='1')then
-						sasi4_bufbusy<='0';
+						if(sasirpend4='0' and sasiwpend4='0' and sasispend4='0')then
+							sasi4_bufbusy<='0';
+						end if;
 						emustate<=es_IDLE;
 					end if;
 				when es_sasi5 =>
 					if(sasidone5='1')then
-						sasi5_bufbusy<='0';
+						if(sasirpend5='0' and sasiwpend5='0' and sasispend5='0')then
+							sasi5_bufbusy<='0';
+						end if;
 						emustate<=es_IDLE;
 					end if;
 				when es_sload | es_ssave =>

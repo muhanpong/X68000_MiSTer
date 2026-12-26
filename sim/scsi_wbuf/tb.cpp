@@ -91,13 +91,19 @@ static void status() { int s = inb(), m = inb(); if (s || m) BAD("status %02x, m
 static void cmp_img(int id, uint32_t lba, int n, const char *w) {
 	int s = slot(id); checks++;
 	for (int i = 0; i < n; i++) if (!std::equal(ref[s].begin() + (lba + i) * bs, ref[s].begin() + (lba + i + 1) * bs, img[s].begin() + (lba + i) * bs))
-		BAD("ID %d sector %u is not what was written, %s", id, lba + i, w);
+	{
+		int c = 0, f = -1; for (int j = 0; j < bs; j++) if (ref[s][(lba + i) * bs + j] != img[s][(lba + i) * bs + j]) { c++; if (f < 0) f = j; }
+		BAD("ID %d sector %u is not what was written, %s (%d bytes, first %d)", id, lba + i, w, c, f);
+	}
 }
 static bool strict;						// the image must hold the data at the status already
 static void quiet() { wait_ce(50); do tick(); while (!hps_idle()); wait_ce(60); do tick(); while (!hps_idle()); }
 static void rd(int id, uint32_t lba, int n) {
 	select(id); cdb(8, lba, n); int s = slot(id); checks++;
-	for (int i = 0; i < n; i++) { bool ok = true; for (int j = 0; j < bs; j++) ok &= inb() == ref[s][(lba + i) * bs + j]; if (!ok) BAD("ID %d sector %u read back wrong (%d of %d)", id, lba + i, i, n); }
+	for (int i = 0; i < n; i++) {
+		int c = 0, f = -1; for (int j = 0; j < bs; j++) if (inb() != ref[s][(lba + i) * bs + j]) { c++; if (f < 0) f = j; }
+		if (c) BAD("ID %d sector %u read back wrong (%d of %d; %d bytes, first %d)", id, lba + i, i, n, c, f);
+	}
 	status();
 }
 static void wr(int id, uint32_t lba, int n, int stop = -1, int how = 0) {
@@ -138,10 +144,11 @@ static void fcmp(const char *w) {
 	for (int u = 0; u < 2; u++) fsync_(u);
 	quiet(); checks++; for (int u = 0; u < 2; u++) for (int b = 0; b < FB; b++) if (!std::equal(ref[u].begin() + b * 512, ref[u].begin() + b * 512 + 512, img[u].begin() + b * 512)) BAD("floppy %d sector %d is not what was written, %s", u, b, w);
 }
+static bool rest;							// wait after each command
 int main(int argc, char **argv) {
 	setvbuf(stdout, 0, _IOLBF, 0);
 	int N = argc > 1 ? atoi(argv[1]) : 300; rs += argc > 2 ? strtoull(argv[2], 0, 0) * 0x9E3779B97F4A7C15ull : 0;
-	mode = argc > 3 ? atoi(argv[3]) : WB; strict = mode == WB; bool aborts = strict; bool fd = mode == XDF;
+	mode = argc > 3 ? atoi(argv[3]) : WB; rest = argc > 4; strict = mode == WB; bool aborts = strict; bool fd = mode == XDF;
 	if (mode == SASI) { bs = 256; NS = NB * 2; }
 	if (mode == SASI || fd) IDS = {0};		// (SASI: ID 0 alone is the SASI disk; XDF mode: IDs 2-5 get no answer from the MiSTer)
 	t = new Vtop; for (int s = 0; s < 8; s++) { img[s].resize(s < 2 ? (fd ? FB * 512 : 0) : NB * 512); for (auto &x : img[s]) x = rnd(); ref[s] = img[s]; }
@@ -171,6 +178,7 @@ int main(int argc, char **argv) {
 		if (k < 38) { rd(id, lba, n); nr++; }
 		else if (k < 85 || !aborts) { wr(id, lba, n); nw++; }
 		else { int e = rnd(3); int st = e == 0 ? rnd(n * bs) : e == 1 ? rnd(n) * bs : rnd(n) * bs + bs - 1; wr(id, lba, n, st, rnd(2)); nab++; if (rnd(2)) rd(rnd(3) ? id : IDS[rnd(IDS.size())], lba, 1 + rnd(std::min<int>(8, NS - lba))); }
+		if (rest) quiet();
 		if (fd) for (int q = rnd(4); q; q--) { static int fb; if (rnd(4) == 0) fb = rnd(FB - 8); int u = rnd(2), b = fb + rnd(3); if (rnd(2)) frd(u, b); else fwr(u, b); }
 		if (rnd(12) == 0) { if (fd) fcmp("after a rest"); quiet(); for (int d : IDS) cmp_img(d, 0, NS, "after a rest"); }
 		if (fails > maxbad) break;
