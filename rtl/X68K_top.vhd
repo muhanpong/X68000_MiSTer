@@ -729,6 +729,12 @@ signal	gvclr_caddr		:std_logic_vector(RAMAWIDTH-2 downto 8);
 signal	gvclr_timer		:integer range 0 to 1023;
 signal	mc_g0_caddr		:std_logic_vector(RAMAWIDTH-2 downto 8);
 signal	mc_g0_clear		:std_logic;
+signal	mc_g1_caddr		:std_logic_vector(RAMAWIDTH-2 downto 8);
+signal	mc_g1_clear		:std_logic;
+signal	mc_g2_caddr		:std_logic_vector(RAMAWIDTH-2 downto 8);
+signal	mc_g2_clear		:std_logic;
+signal	mc_g3_caddr		:std_logic_vector(RAMAWIDTH-2 downto 8);
+signal	mc_g3_clear		:std_logic;
 -- the screen's requests as the memory controllers get them (vreqsync)
 signal	sg00_addr	:std_logic_vector(RAMAWIDTH-2 downto 0);
 signal	sg00_rd		:std_logic;
@@ -3598,6 +3604,16 @@ begin
 
 	mc_g0_caddr <= gvclr_caddr when gvclr_active='1' else sg0_caddr;
 	mc_g0_clear <= '1' when gvclr_active='1' else sg0_clear;
+	-- All of the graphics VRAM in SDRAM: the clear after a reset takes all four
+	-- pages, or the last picture's other three are shown until something is drawn.
+	-- With one page it also reads each word back, and that is too slow for the
+	-- clear's pace: some lines were left out.
+	mc_g1_caddr <= gvclr_caddr when gvclr_active='1' and GVSD/=0 else sg1_caddr;
+	mc_g1_clear <= '1' when gvclr_active='1' and GVSD/=0 else sg1_clear;
+	mc_g2_caddr <= gvclr_caddr when gvclr_active='1' and GVSD/=0 else sg2_caddr;
+	mc_g2_clear <= '1' when gvclr_active='1' and GVSD/=0 else sg2_clear;
+	mc_g3_caddr <= gvclr_caddr when gvclr_active='1' and GVSD/=0 else sg3_caddr;
+	mc_g3_clear <= '1' when gvclr_active='1' and GVSD/=0 else sg3_clear;
 
 
 	RAM	:memcont generic map(
@@ -3693,14 +3709,14 @@ begin
 		g0_caddr	=>mc_g0_caddr,
 		g0_clear	=>mc_g0_clear and (mc_g0_caddr(17) or gv_all),
 
-		g1_caddr	=>sg1_caddr,
-		g1_clear	=>sg1_clear and (sg1_caddr(17) or gv_all),
+		g1_caddr	=>mc_g1_caddr,
+		g1_clear	=>mc_g1_clear and (mc_g1_caddr(17) or gv_all),
 
-		g2_caddr	=>sg2_caddr,
-		g2_clear	=>sg2_clear and (sg2_caddr(17) or gv_all),
+		g2_caddr	=>mc_g2_caddr,
+		g2_clear	=>mc_g2_clear and (mc_g2_caddr(17) or gv_all),
 
-		g3_caddr	=>sg3_caddr,
-		g3_clear	=>sg3_clear and (sg3_caddr(17) or gv_all),
+		g3_caddr	=>mc_g3_caddr,
+		g3_clear	=>mc_g3_clear and (mc_g3_caddr(17) or gv_all),
 
 		gmode		=>vr_GR_CMODE,
 
@@ -3821,12 +3837,12 @@ begin
 		g13_ack   => open,
 		g0_caddr  => mc_g0_caddr,
 		g0_clear  => mc_g0_clear and (not mc_g0_caddr(17)),
-		g1_caddr  => sg1_caddr,
-		g1_clear  => sg1_clear and (not sg1_caddr(17)),
-		g2_caddr  => sg2_caddr,
-		g2_clear  => sg2_clear and (not sg2_caddr(17)),
-		g3_caddr  => sg3_caddr,
-		g3_clear  => sg3_clear and (not sg3_caddr(17)),
+		g1_caddr  => mc_g1_caddr,
+		g1_clear  => mc_g1_clear and (not mc_g1_caddr(17)),
+		g2_caddr  => mc_g2_caddr,
+		g2_clear  => mc_g2_clear and (not mc_g2_caddr(17)),
+		g3_caddr  => mc_g3_caddr,
+		g3_clear  => mc_g3_clear and (not mc_g3_caddr(17)),
 		cpu_addr    => ram_addr(17 downto 0),
 		cpu_wdat    => ram_wdat,
 		cpu_rdat    => gv_cpu_rdat,
