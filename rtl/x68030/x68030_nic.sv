@@ -66,16 +66,24 @@ end
 assign iowait = req && st != ST_D;
 assign doe    = cs && enable && rd;
 
-// DDR: the request is accepted, and read data given, when tvram_ddr is done
-reg  rdy = 1'b0;
-always @(posedge clk) rdy <= m_rd && m_done;
+// DDR: the request is accepted, and read data given, when tvram_ddr is done.
+// m_done comes from an 80 MHz register, up to 25 ns late on the way: one
+// register takes it first, or the request could end and rdy not come. It
+// counts only while there is a request, so the last one's is not taken again.
+reg  rdy = 1'b0, done_q = 1'b0;
+wire done_a = m_done && (m_rd || m_we);
+wire done   = done_q && done_a;
+always @(posedge clk) begin
+	done_q <= done_a;
+	rdy    <= m_rd && done;
+end
 
 netbridge_ne2000 #(.MAC(MAC)) nic (
 	.clk(clk), .reset(!rstn), .enable(enable),
 	.io_address(data ? {4'b1000, io_o} : addr), .io_read(rd && (io_e || io_o)), .io_write(|wr && (io_e || io_o)),
 	.io_cs(1'b1), .io_writedata(io_o ? wdat[7:0] : wdat[15:8]), .io_readdata(q), .irq(irq),
 	.ddr_addr(m_addr), .ddr_rd(m_rd), .ddr_we(m_we), .ddr_din(m_din), .ddr_be(m_be),
-	.ddr_busy(!m_done), .ddr_dout(m_dout), .ddr_dout_ready(rdy)
+	.ddr_busy(!done), .ddr_dout(m_dout), .ddr_dout_ready(rdy)
 );
 
 endmodule

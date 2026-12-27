@@ -293,6 +293,8 @@ signal	fr_wr		:std_logic_vector(1 downto 0);
 signal	fr_wdat		:std_logic_vector(15 downto 0);
 signal	tv_is_tvram	:std_logic;
 signal	tv_cpu_ack	:std_logic;
+signal	tv_ack_q	:std_logic;
+signal	tv_ack_s	:std_logic;
 signal	tv_cpu_rdat	:std_logic_vector(15 downto 0);
 signal	tv_cpu_wr	:std_logic_vector(1 downto 0);
 signal	tv_cpu_rmw	:std_logic_vector(1 downto 0);
@@ -303,6 +305,8 @@ signal	ram_cpyd:std_logic_vector(RAMAWIDTH-rcpy_brsize-2 downto 0);
 signal	ram_cplane	:std_logic_vector(3 downto 0);
 signal	ram_cpy		:std_logic;
 signal	ram_cpya:std_logic;
+signal	ram_cpya_q:std_logic;
+signal	ram_cpya_s:std_logic;
 signal	ram_inidone:std_logic;
 signal	mmap_min	:std_logic;
 signal	iowait	:std_logic;
@@ -3558,7 +3562,22 @@ begin
 	ram_rdat <= tv_cpu_rdat when tv_is_tvram = '1' else
 	            gv_cpu_rdat when gv_is_bram_word = '1' else
 	            mem_ram_rdat;
-	ram_ack  <= tv_cpu_ack when tv_is_tvram = '1' else
+	-- tvram_ddr answers from its 80 MHz registers, up to 25 ns late on the way
+	-- (X68000.sdc) and from the middle of a sysclk too: then some of the bits of
+	-- X68mmapCV's and the bridge's state machines would see the answer and
+	-- others not, and the machine stops for good. So one register takes it
+	-- first, and what follows sees it settled, a sysclk later. (memcont and
+	-- gvram_ctrl answer from sysclk registers.)
+	process(sysclk) begin
+		if rising_edge(sysclk) then
+			tv_ack_q   <= tv_cpu_ack;
+			ram_cpya_q <= ram_cpya;
+		end if;
+	end process;
+	tv_ack_s   <= tv_cpu_ack and tv_ack_q when MMU030 /= 0 else tv_cpu_ack;
+	ram_cpya_s <= ram_cpya_q when MMU030 /= 0 else ram_cpya;
+
+	ram_ack  <= tv_ack_s when tv_is_tvram = '1' else
 	            gv_cpu_ack when gv_is_bram_word = '1' else
 	            mem_ram_ack;
 
@@ -4379,7 +4398,7 @@ begin
 		dstaddr	=>ram_cpyd,
 		cplane	=>ram_cplane,
 		cpy		=>ram_cpy,
-		ack		=>ram_cpya,
+		ack		=>ram_cpya_s,
 		
 		clk		=>sysclk,
 		ce      =>sys_ce,

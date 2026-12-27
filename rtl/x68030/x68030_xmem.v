@@ -45,7 +45,13 @@ localparam S_IDLE = 2'd0, S_DDR = 2'd1, S_BEAT = 2'd2, S_END = 2'd3;
 reg [1:0] st = S_IDLE;
 reg [1:0] n;
 
-assign ready  = (st == S_IDLE) & ~x_done;
+// x_done comes from an 80 MHz register, up to 25 ns late on the way and from the
+// middle of a clk too: one register takes it, and the state machines here and
+// in x68030_l2 see only that, or some of their bits would see it and others not
+reg done_q = 1'b0;
+always @(posedge clk) done_q <= x_done;
+
+assign ready  = (st == S_IDLE) & ~done_q;
 assign x_addr = {5'b00110, addr[26:4], addr[3] & ~rw};
 assign x_din  = {2{wdata}};
 assign x_be   = addr[2] ? {be, 4'd0} : {4'd0, be};
@@ -64,7 +70,7 @@ always @(posedge clk) begin
 			n  <= 2'd0;
 			st <= S_DDR;
 		end
-		S_DDR: if (x_done) begin
+		S_DDR: if (done_q) begin
 			x_rd <= 1'b0; x_we <= 1'b0;
 			if (rw) st <= S_BEAT;
 			else begin valid <= 1'b1; last <= 1'b1; st <= S_END; end
