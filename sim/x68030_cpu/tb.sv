@@ -10,6 +10,7 @@ parameter MMU = 0;     // the bridge's: 1 is the X68030MMU build
 parameter COPRO = 0;   // the bridge's: run.sh builds both
 parameter FAST = 0;    // the bridge's native port path (a model of memcont's CPU port below)
 parameter L2 = 0;      // the bridge's: x68030_l2 in that path
+parameter L2SB = 9;    // the bridge's: the second-level cache's size
 parameter XMEM = 0;    // the bridge's: memory above 16 MB (a model of tvram_ddr's port below)
 
 reg clk = 1'b0;
@@ -48,7 +49,7 @@ wire [15:0] fr_wdat;
 reg  [15:0] fr_rdat = 16'd0;
 wire        fr_ack;
 
-x68030_cpu #(.MMU(MMU), .COPRO(COPRO), .FAST(FAST), .L2(L2), .XMEM(XMEM)) dut
+x68030_cpu #(.MMU(MMU), .COPRO(COPRO), .FAST(FAST), .L2(L2), .L2SB(L2SB), .XMEM(XMEM)) dut
 (
 	.clk(clk), .sys_ce(sys_ce), .speed(speed[1:0]), .reset_n(reset_n), .reset_out_n(),
 	.as_n(as_n), .rw_n(rw_n), .uds_n(uds_n), .lds_n(lds_n), .fc(fc), .eab(eab),

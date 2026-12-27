@@ -5,7 +5,8 @@
 # X68030 build) and through the X68000 bus (FAST 0): the program must pass
 # the same way in each, and with the second-level cache in that path (1 as the
 # third number).  CONFIGS="c:f:l ..." picks them; a fourth
-# number 1 adds the memory above 16 MB with xmem.S, its test, and
+# number 1 adds the memory above 16 MB (and makes the second-level cache 128 KB,
+# as in the X68030MMU build) with xmem.S, its test, and
 # stress.S, random loads and stores there and in main RAM, DEFS adds defines.
 # MMU=1 run.sh: the processor with its MMU (the X68030MMU build), without the
 # coprocessor interface: prog.S less its check that there is no MMU, then
@@ -42,10 +43,10 @@ for cf in ${CONFIGS:-$ALLCF}; do
 IFS=: read c f l x <<E
 $cf
 E
-x=${x:-0}; P=$PROGS; [ $x = 1 ] && P="$PROGS xmem stress"
+x=${x:-0}; P=$PROGS; b=9; [ $x = 1 ] && P="$PROGS xmem stress" && b=12
 verilator --binary --timing -Wno-fatal -Wno-lint -Wno-style -Wno-WIDTH -Wno-TIMESCALEMOD \
   -Wno-CASEINCOMPLETE --output-split 20000 --output-split-cfuncs 500 -CFLAGS -O1 \
-  -I$AP -I$AP/core --top-module tb -GMMU=$MMU -GCOPRO=$c -GFAST=$f -GL2=$l -GXMEM=$x $DEFS --Mdir build/obj$MMU$c$f$l$x -o tb_x68030 \
+  -I$AP -I$AP/core --top-module tb -GMMU=$MMU -GCOPRO=$c -GFAST=$f -GL2=$l -GL2SB=$b -GXMEM=$x $DEFS --Mdir build/obj$MMU$c$f$l$x -o tb_x68030 \
   tb.sv $RTL/x68030/x68030_cpu.v $RTL/x68030/x68030_l2.v $RTL/x68030/x68030_xmem.v build/intcont.v \
   $AP/ap030_top.v $AP/ap030_core.v $AP/ap030_memsys.v $AP/ap030_mmu.v $AP/ap030_mmu_ec.v $AP/ap030_cache.v \
   $AP/ap030_bus.v $AP/ap030_alu.v $AP/ap030_muldiv.v $AP/ap030_regfile.v \

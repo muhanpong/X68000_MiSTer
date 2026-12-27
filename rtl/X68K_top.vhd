@@ -1011,6 +1011,7 @@ component x68030_cpu
 	generic(
 		HIGH_BERR : integer := 0;
 		L2 : integer := 0;
+		L2SB : integer := 9;
 		XMEM : integer := 0;
 		MMU       : integer := 0;
 		FAST      : integer := 0
@@ -3166,6 +3167,7 @@ begin
 		HIGH_BERR => 0,
 		MMU       => MMU030,
 		L2        => MMU030,	-- x68030_l2: NetBSD's working set is far larger than the 68030's caches
+		L2SB      => 9+3*GVSD,	-- 16 KB, or 128 KB in the block RAM that GVSD leaves free
 		XMEM      => XMEM030,
 		FAST      => 1
 	) port map(

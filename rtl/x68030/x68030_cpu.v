@@ -87,8 +87,9 @@ module x68030_cpu
 	parameter FAST = 0,        // 1: main RAM and ROM reads through the native port and
 	                           // the memory controller's CPU port (fr_*)
 	parameter XMEM = 0,        // 1: $01000000-$07FFFFFF is memory (x68030_xmem; needs L2)
-	parameter L2 = 0           // 1: x68030_l2 between the native port and those requests,
+	parameter L2 = 0,          // 1: x68030_l2 between the native port and those requests,
 	                           // and the MMU's table searches in main RAM through them
+	parameter L2SB = 9         // its size: 32 bytes << L2SB (9: 16 KB, 12: 128 KB)
 )
 (
 	input             clk,         // sysclk (40 MHz)
@@ -192,9 +193,10 @@ wire        p_ready, p_valid, p_last;      // the answers, as the processor gets
 wire  [1:0] p_word;
 wire [31:0] p_rdata;
 
-// with x68030_l2 (the X68030MMU build): 1 KB and 4 KB first-level caches too
+// with x68030_l2 (the X68030MMU build) larger first-level caches too: 1 KB
+// (2 KB with the large x68030_l2) for instructions, 4 KB for data
 ap030_top #(.USE_CE(1), .EC030(MMU ? 0 : 1), .COPRO(COPRO), .FAST_PORT(FAST), .FAST_TABLE(L2),
-            .LEAN(L2), .STORE_NEXT(L2), .IC_LB(L2 ? 6 : 4), .DC_LB(L2 ? 8 : 4)) cpu
+            .LEAN(L2), .STORE_NEXT(L2), .IC_LB(L2 ? (L2SB > 9 ? 7 : 6) : 4), .DC_LB(L2 ? 8 : 4)) cpu
 (
 	.clk(clk), .ce(cpu_ce),
 	.a(cpu_a), .fc(cpu_fc), .siz(cpu_siz), .rw(cpu_rw), .rmc_n(),
@@ -278,7 +280,7 @@ generate if (L2 != 0) begin : g_l2
 		assign xm_rd = 1'b0; assign xm_we = 1'b0; assign xm_addr = 29'd0; assign xm_din = 64'd0; assign xm_be = 8'd0;
 	end
 	always @(posedge clk) l_we <= ~as_n & ~rw_n;
-	x68030_l2 l2 (
+	x68030_l2 #(.SB(L2SB)) l2 (
 		.clk(clk), .reset_n(reset_n), .cpu_ce(cpu_ce),
 		.u_req(fast_req), .u_rw(fast_rw), .u_burst(fast_burst), .u_addr({fast_xmem ? fast_addr[26:24] : 3'd0, fast_addr[23:0]}),
 		.u_be(fast_be), .u_wdata(fast_wdata), .u_ready(p_ready),

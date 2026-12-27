@@ -2,9 +2,10 @@
 // x68030_l2: a second-level cache between the AP68030's native port and    //
 // the bridge's own native-port requests (x68030_cpu, FAST).                //
 //                                                                          //
-// 16 KB, two ways of 512 lines of 16 bytes, for main RAM ($000000-$BFFFFF) //
-// and the memory above 16 MB ($01000000-$07FFFFFF, x68030_xmem); the rest  //
-// of what the native port carries (ROM reads) passes through.              //
+// Two ways of 1 << SB lines of 16 bytes (SB 9: 16 KB, SB 12: 128 KB), for  //
+// main RAM ($000000-$BFFFFF) and the memory above 16 MB ($01000000-        //
+// $07FFFFFF, x68030_xmem); the rest of what the native port carries (ROM   //
+// reads) passes through.                                                   //
 //                                                                          //
 // * A read that hits is answered from the third clock after it is taken,   //
 //   a longword a clock, without the X68000 bus or the memory controller.   //
@@ -20,8 +21,8 @@
 //   DMAC (inv_a) and the processor's own cycles on the X68000 bus (inv_b). //
 //                                                                          //
 // It holds nothing that main RAM does not, so CACR and cache inhibited     //
-// pages do not concern it. A reset empties it (512 clocks; reads and       //
-// writes wait).                                                            //
+// pages do not concern it. A reset empties it (a clock for each set; reads //
+// and writes wait).                                                        //
 //--------------------------------------------------------------------------//
 
 module x68030_l2
