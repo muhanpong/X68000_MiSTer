@@ -11,6 +11,7 @@ parameter COPRO = 0;   // the bridge's: run.sh builds both
 parameter FAST = 0;    // the bridge's native port path (a model of memcont's CPU port below)
 parameter L2 = 0;      // the bridge's: x68030_l2 in that path
 parameter L2SB = 9;    // the bridge's: the second-level cache's size
+parameter L2OPT = 0;   // the bridge's: the second-level cache comes and goes with l2_en (+l2sw: 0 off, 1 on, 2 at random)
 parameter XMEM = 0;    // the bridge's: memory above 16 MB (a model of tvram_ddr's port below)
 
 reg clk = 1'b0;
@@ -22,6 +23,15 @@ always @(posedge clk) begin div <= div + 2'd1; sys_ce <= &div; end
 
 reg reset_n = 1'b0;
 integer speed = 3;
+// random, but the same at the same clock in every build, so that clocks compare
+reg [31:0] tick = 0; always @(posedge clk) tick <= tick + 1;
+function [31:0] rnd(input [31:0] k); reg [31:0] h; begin
+	h = (tick + 32'h1234567) * 32'h9E3779B1 ^ k * 32'h85EBCA6B; h = (h ^ h >> 15) * 32'h2C1B3C6D; h = (h ^ h >> 12) * 32'h297A2D39; rnd = (h ^ h >> 15) >> 4; end endfunction
+reg     l2_en = 0; integer l2sw = 0, l2n = 0, l2c = 0; reg l2o = 0;
+always @(posedge clk) begin
+	if (l2sw == 1) l2_en <= 1; else if (l2sw == 2 && rnd(1) % 700 == 0) l2_en <= ~l2_en;
+	l2o <= dut.l2_on; if (l2o != dut.l2_on) l2n = l2n + 1; if (dut.l2_on) l2c = l2c + 1;
+end
 integer cycles = 0;
 integer limit = 4000000;
 reg [8*256-1:0] hexfile;
@@ -49,9 +59,9 @@ wire [15:0] fr_wdat;
 reg  [15:0] fr_rdat = 16'd0;
 wire        fr_ack;
 
-x68030_cpu #(.MMU(MMU), .COPRO(COPRO), .FAST(FAST), .L2(L2), .L2SB(L2SB), .XMEM(XMEM)) dut
+x68030_cpu #(.MMU(MMU), .COPRO(COPRO), .FAST(FAST), .L2(L2), .L2SB(L2SB), .L2OPT(L2OPT), .XMEM(XMEM)) dut
 (
-	.clk(clk), .sys_ce(sys_ce), .speed(speed[1:0]), .reset_n(reset_n), .reset_out_n(),
+	.clk(clk), .sys_ce(sys_ce), .speed(speed[1:0]), .l2_en(l2_en), .reset_n(reset_n), .reset_out_n(),
 	.as_n(as_n), .rw_n(rw_n), .uds_n(uds_n), .lds_n(lds_n), .fc(fc), .eab(eab),
 	.dout(dout), .din(dbus), .dtack_n(mpu_dtack), .berr_n(mpu_berr_n), .ipl_n(ipl),
 	.dma_busy(dma_own), .cpu_idle(cpu_idle), .vec_addr(int_addr),
@@ -78,7 +88,7 @@ reg         xm_done = 1'b0;
 integer     xm_wait = 0, x_reads = 0, x_writes = 0;
 wire [16:0] xi = xm_addr[16:0] ^ {xm_addr[23:17], 10'd0};
 always @(posedge clk) begin
-	if (!xm_rd && !xm_we) begin xm_done <= 1'b0; xm_wait <= 5 + $urandom % 20; end
+	if (!xm_rd && !xm_we) begin xm_done <= 1'b0; xm_wait <= 5 + rnd(2) % 20; end
 	else if (!xm_done) begin
 		if (xm_wait != 0) xm_wait <= xm_wait - 1;
 		else begin
@@ -204,7 +214,7 @@ always @(posedge clk) if (sys_ce) begin
 		end else
 			lat <= lat - 2'd1;
 	end
-	if (b_as) begin ack_n <= 1'b1; acked <= 1'b0; lat <= $urandom % 3; end
+	if (b_as) begin ack_n <= 1'b1; acked <= 1'b0; lat <= rnd(3) % 3; end
 end
 
 always @(posedge clk) if (iack6) irq6 <= 1'b0;
@@ -253,16 +263,16 @@ always @(posedge clk) begin
 			if (fr_wr[1]) ram[fr_addr[19:1]][15:8] <= fr_wdat[15:8];
 			if (fr_wr[0]) ram[fr_addr[19:1]][7:0]  <= fr_wdat[7:0];
 		end
-		if ($urandom % 4 == 0) wbusy <= ~wbusy;
+		if (rnd(4) % 4 == 0) wbusy <= ~wbusy;
 	end
 	// miss: allocate a block and fill it
 	if (!filling && fr_rd && !mb[2]) begin
 		filling <= 1'b1; fill_b <= blk_next; blk_next <= blk_next + 2'd1;
 		blk_tag[blk_next] <= fr_addr[23:8]; blk_val[blk_next] <= 1'b1;
-		blk_fill[blk_next] <= 8'd0; fill_wait <= 6'd4 + ($urandom % 24);
+		blk_fill[blk_next] <= 8'd0; fill_wait <= 6'd4 + (rnd(5) % 24);
 	end else if (filling) begin
 		if (fill_wait != 6'd0) fill_wait <= fill_wait - 6'd1;
-		else if ($urandom % 2) begin
+		else if (rnd(6) % 2) begin
 			if (blk_fill[fill_b] == 8'd127) begin blk_fill[fill_b] <= 8'd128; filling <= 1'b0; end
 			else blk_fill[fill_b] <= blk_fill[fill_b] + 8'd1;
 		end
@@ -377,6 +387,7 @@ end
 final begin
 	$display("DMAC grants %0d (on an idle bus %0d), longest wait %0d clocks, errors %0d", dma_grants, idle_grants, dma_wait_max, errors);
 	if (XMEM) $display("memory above 16 MB: %0d lines read, %0d writes", x_reads, x_writes);
+	if (L2OPT) $display("second-level cache: in the path for %0d of %0d clocks, %0d changes", l2c, cycles, l2n);
 	if (FAST) $display("native port: %0d reads (%0d bursts), %0d writes, %0d beats", f_reads, f_bursts, f_writes, f_beats);
 	if (dma_wait_max > 256) begin                // about 16 clocks when fair
 		$display("ERROR: the DMAC waited %0d clocks for the bus", dma_wait_max);
@@ -396,6 +407,7 @@ initial begin
 	if (!$value$plusargs("hex=%s", hexfile)) hexfile = "build/prog.hex";
 	$readmemh(hexfile, ram);
 	if ($value$plusargs("speed=%d", speed)) ;
+	if ($value$plusargs("l2sw=%d", l2sw)) ;
 	if ($value$plusargs("limit=%d", limit)) ;
 	if ($test$plusargs("trace")) trace = 1'b1;
 	repeat (40) @(posedge clk);

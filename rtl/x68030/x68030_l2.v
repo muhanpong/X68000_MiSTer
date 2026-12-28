@@ -56,6 +56,7 @@ module x68030_l2
 	output reg [31:0] d_wdata,
 	output            d_ce,
 	output            d_wq,        // writes are waiting here
+	output            idle,        // nothing is asked for, under way or waiting
 	input             d_ready,
 	input             d_valid,
 	input             d_last,
@@ -104,6 +105,7 @@ wire       wq_full = wq_n[3];
 wire       wq_pop  = wq_any & ~d_wbusy & ~d_req & ~d_rbusy & (st != S_FILL);
 wire [60:0] wq_q   = wq[wq_r];
 assign     d_wq    = wq_any;
+assign     idle    = (st == S_IDLE) & ~u_valid & ~wq_any & ~d_req & ~d_wbusy & ~d_rbusy;
 
 wire adv  = ~u_valid | cpu_ce;       // the output register is free at this edge
 wire take = u_req & u_ready & cpu_ce;

@@ -89,12 +89,15 @@ module x68030_cpu
 	parameter XMEM = 0,        // 1: $01000000-$07FFFFFF is memory (x68030_xmem; needs L2)
 	parameter L2 = 0,          // 1: x68030_l2 between the native port and those requests,
 	                           // and the MMU's table searches in main RAM through them
-	parameter L2SB = 9         // its size: 32 bytes << L2SB (9: 16 KB, 12: 128 KB)
+	parameter L2SB = 9,        // its size: 32 bytes << L2SB (9: 16 KB, 12: 128 KB)
+	parameter L2OPT = 0        // 1 (with L2 0): x68030_l2 there while l2_en is 1; without it
+	                           // everything is, clock for clock, as with L2OPT 0
 )
 (
 	input             clk,         // sysclk (40 MHz)
 	input             sys_ce,      // X68000 bus tick (one clock in four)
 	input       [1:0] speed,       // 0: 10 MHz, 1: 20 MHz, 2: 25 MHz, 3: 40 MHz
+	input             l2_en,       // L2OPT: may change at any time
 	input             reset_n,
 	output            reset_out_n, // RESET instruction
 
@@ -257,7 +260,8 @@ wire        m_wq;                              // x68030_l2 holds writes for her
 wire [23:0] m_addr;
 wire  [3:0] m_be;
 wire [31:0] m_wdata;
-generate if (L2 != 0) begin : g_l2
+wire        l2_on;                             // x68030_l2 is in the path
+generate if (L2 != 0 || L2OPT != 0) begin : g_l2
 	reg l_we;                                  // the processor's own bus writes, once each
 	// above 16 MB the requests go to x68030_xmem; there is one at a time, and
 	// d_addr stays until the next
@@ -266,8 +270,36 @@ generate if (L2 != 0) begin : g_l2
 	wire  [1:0] x_word;
 	wire [31:0] x_rdata;
 	wire        d_x = (XMEM != 0) & (d_addr[26:24] != 3'd0);
-	assign m_req  = d_req & ~d_x;
-	assign m_addr = d_addr[23:0];
+	// what x68030_l2 answers and asks, and past it when it is out of the path
+	wire        c_ready, c_valid, c_last, c_rw, c_burst, c_ce, c_wq, c_idle;
+	wire  [1:0] c_word;
+	wire [31:0] c_rdata, c_wdata;
+	wire  [3:0] c_be;
+	assign m_req   = l2_on ? d_req & ~d_x : fast_req;
+	assign m_addr  = l2_on ? d_addr[23:0] : fast_addr[23:0];
+	assign m_rw    = l2_on ? c_rw    : fast_rw;
+	assign m_burst = l2_on ? c_burst : fast_burst;
+	assign m_be    = l2_on ? c_be    : fast_be;
+	assign m_wdata = l2_on ? c_wdata : fast_wdata;
+	assign m_ce    = l2_on ? c_ce    : cpu_ce;
+	assign m_wq    = l2_on & c_wq;
+	assign p_ready = l2_on ? c_ready : fast_ready;
+	assign p_valid = l2_on ? c_valid : fvalid;
+	assign p_last  = l2_on ? c_last  : flast;
+	assign p_word  = l2_on ? c_word  : fword;
+	assign p_rdata = l2_on ? c_rdata : frdata;
+	if (L2OPT != 0) begin : g_opt
+		// It comes and goes between two requests, with nothing under way.  Out of
+		// the path it is held in reset, so it is empty when it comes back; it is
+		// write-through, so nothing is lost when it goes.
+		reg on = 1'b0;
+		wire quiet = ~fast_req & (st == S_IDLE) & ~fvalid & (~on | c_idle);
+		always @(posedge clk)
+			if (~reset_n | quiet) on <= l2_en;
+		assign l2_on = on;
+	end else begin : g_all
+		assign l2_on = 1'b1;
+	end
 	if (XMEM != 0) begin : g_x
 		x68030_xmem xmem (
 			.clk(clk), .reset_n(reset_n),
@@ -281,17 +313,18 @@ generate if (L2 != 0) begin : g_l2
 	end
 	always @(posedge clk) l_we <= ~as_n & ~rw_n;
 	x68030_l2 #(.SB(L2SB)) l2 (
-		.clk(clk), .reset_n(reset_n), .cpu_ce(cpu_ce),
-		.u_req(fast_req), .u_rw(fast_rw), .u_burst(fast_burst), .u_addr({fast_xmem ? fast_addr[26:24] : 3'd0, fast_addr[23:0]}),
-		.u_be(fast_be), .u_wdata(fast_wdata), .u_ready(p_ready),
-		.u_valid(p_valid), .u_last(p_last), .u_word(p_word), .u_rdata(p_rdata),
-		.d_req(d_req), .d_rw(m_rw), .d_burst(m_burst), .d_addr(d_addr), .d_be(m_be), .d_wdata(m_wdata),
-		.d_ce(m_ce), .d_wq(m_wq), .d_ready(d_x ? x_ready : fast_ready), .d_valid(d_x ? x_valid : fvalid), .d_last(d_x ? x_last : flast),
+		.clk(clk), .reset_n(reset_n & l2_on), .cpu_ce(cpu_ce),
+		.u_req(fast_req & l2_on), .u_rw(fast_rw), .u_burst(fast_burst), .u_addr({fast_xmem ? fast_addr[26:24] : 3'd0, fast_addr[23:0]}),
+		.u_be(fast_be), .u_wdata(fast_wdata), .u_ready(c_ready),
+		.u_valid(c_valid), .u_last(c_last), .u_word(c_word), .u_rdata(c_rdata),
+		.d_req(d_req), .d_rw(c_rw), .d_burst(c_burst), .d_addr(d_addr), .d_be(c_be), .d_wdata(c_wdata),
+		.d_ce(c_ce), .d_wq(c_wq), .idle(c_idle), .d_ready(d_x ? x_ready : fast_ready), .d_valid(d_x ? x_valid : fvalid), .d_last(d_x ? x_last : flast),
 		.d_word(d_x ? x_word : fword), .d_rdata(d_x ? x_rdata : frdata),
 		.inv_a(snp_we), .inv_a_addr(snp_a[23:4]),
 		.inv_b(~as_n & ~rw_n & ~l_we), .inv_b_addr(eab[23:4])
 	);
 end else begin : g_no_l2
+	assign l2_on = 1'b0;
 	assign m_req = fast_req;   assign m_rw = fast_rw;       assign m_burst = fast_burst;
 	assign m_addr = fast_addr[23:0]; assign m_be = fast_be; assign m_wdata = fast_wdata;
 	assign m_ce = cpu_ce;      assign m_wq = 1'b0;
@@ -354,7 +387,7 @@ always @(posedge clk) begin
 		case (st)
 		S_IDLE: begin
 			idle_r <= 1'b1;
-			if (c_start && !(L2 != 0 && (m_req || m_wq))) begin
+			if (c_start && !(l2_on && (m_req || m_wq))) begin
 				if (c_iack) begin
 					if (can_start) begin
 						idle_r <= 1'b0;

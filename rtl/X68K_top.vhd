@@ -34,6 +34,7 @@ port(
 	mpu_cep :in std_logic;
 	mpu_cen :in std_logic;
 	cpu030_speed :in std_logic_vector(1 downto 0) := "10";	--X68030: 10/20/25/40 MHz
+	cpu030_l2 :in std_logic := '0';	--X68030 without MMU030: 1: the second-level cache is in; may change at any time
 	fd_ce   :in std_logic := '1';
 	snd_ce  :in std_logic;
 	opm_ce  :in std_logic_vector(1 downto 0);
@@ -1016,6 +1017,7 @@ component x68030_cpu
 		HIGH_BERR : integer := 0;
 		L2 : integer := 0;
 		L2SB : integer := 9;
+		L2OPT : integer := 0;
 		XMEM : integer := 0;
 		MMU       : integer := 0;
 		FAST      : integer := 0
@@ -1024,6 +1026,7 @@ component x68030_cpu
 		clk         : in  std_logic;
 		sys_ce      : in  std_logic;
 		speed       : in  std_logic_vector(1 downto 0);
+		l2_en       : in  std_logic;
 		reset_n     : in  std_logic;
 		reset_out_n : out std_logic;
 		as_n        : out std_logic;
@@ -3171,6 +3174,7 @@ begin
 		HIGH_BERR => 0,
 		MMU       => MMU030,
 		L2        => MMU030,	-- x68030_l2: NetBSD's working set is far larger than the 68030's caches
+		L2OPT     => 1-MMU030,	-- the X68030 build: 16 KB that the menu puts in and out
 		L2SB      => 9+3*GVSD,	-- 16 KB, or 128 KB in the block RAM that GVSD leaves free
 		XMEM      => XMEM030,
 		FAST      => 1
@@ -3178,6 +3182,7 @@ begin
 		clk         => sysclk,
 		sys_ce      => sys_ce,
 		speed       => cpu030_speed,
+		l2_en       => cpu030_l2,
 		reset_n     => cpu_rstn,
 		reset_out_n => mpu_reset_n,
 		as_n        => i_ASn,

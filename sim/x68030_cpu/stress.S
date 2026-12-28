@@ -5,7 +5,11 @@
         .equ    OPS,8000                | for each cache setting
         .equ    RESULT,0
         .equ    CHK,16
+        .ifdef  MAIN                    | without memory above 16 MB: both in main RAM
+        .equ    X,0x00040000
+        .else
         .equ    X,0x01000000
+        .endif
         .equ    M,0x30000               | 16 KB in main RAM
         .equ    H,X+0x54000             | 16 KB above 16 MB
         .text

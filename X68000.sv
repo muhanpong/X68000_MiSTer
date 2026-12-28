@@ -57,6 +57,7 @@ assign AUDIO_MIX = status[3:2];
 // 0123456789ABCDEFGHIJKLMNOPQRSTUV 0123456789ABCDEFGHIJKLMNOPQRSTUV
 // X XXXXXXXXXXXXX   XXXX     XXXXX XXXX*XXXXXX
 // status[79:78]: X68030 CPU speed (X68030 build only)
+// status[81]: X68030 second-level cache (X68030 build, not X68030MMU)
 
 `include "build_id.v" 
 // X68030 build: X68030.qsf defines X68030 (AP68030 in place of fx68k)
@@ -162,6 +163,9 @@ parameter CONF_STR = {
 	"-;",
 `ifdef X68030
 	"O[79:78],CPU speed,25MHz,40MHz,20MHz,10MHz;",
+`ifndef X68030_MMU
+	"O[81],2nd level cache (16KB),Off,On;",
+`endif
 `else
 	"o0,CPU speed,Normal,Turbo;",
 `endif
@@ -821,6 +825,7 @@ X68K_top #(.CPU030(CPU030), .MMU030(MMU030), .NIC030(NIC030), .XMEM030(XMEM030),
 	.mpu_cep    (mpu_cep),
 	.mpu_cen    (mpu_cen),
 	.cpu030_speed(cpu030_speed),
+	.cpu030_l2(CPU030 && !MMU030 ? status[81] : 1'b0),
 	.snd_ce     (snd_ce),
 	.opm_ce     (opm_ce),
 	
