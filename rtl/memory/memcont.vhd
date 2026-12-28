@@ -12,8 +12,7 @@ generic(
 	REFINT	:integer	:=3;
 	REFCNT	:integer	:=64;
 	BRFILL	:integer	:=0;
-	RMWCHK	:integer	:=0;
-	CLKTGL	:integer	:=0
+	RMWCHK	:integer	:=0
 );
 port(
 	-- SDRAM PORTS
@@ -216,8 +215,7 @@ generic(
 	refint	:integer	:=3;
 	refcnt	:integer	:=64;
 	brfill	:integer	:=0;
-	rmwchk	:integer	:=0;
-	clktgl	:integer	:=0
+	rmwchk	:integer	:=0
 );
 port(
 	b_addr	:in std_logic_vector(awidth-1 downto 0);
@@ -393,7 +391,7 @@ begin
 	b_rd_m	<='0' when cache_inidone='0' else b_rd;
 	b_wr_m	<="00" when cache_inidone='0' else b_wr;
 
-	CACHEC	:cachecont generic map(AWIDTH,BRSIZE,BRBLOCKS,REFINT,REFCNT,BRFILL,RMWCHK,CLKTGL) port map(
+	CACHEC	:cachecont generic map(AWIDTH,BRSIZE,BRBLOCKS,REFINT,REFCNT,BRFILL,RMWCHK) port map(
 		b_addr	=>b_addr,
 		b_wdat	=>b_wdat,
 		b_rdat	=>b_rdat,

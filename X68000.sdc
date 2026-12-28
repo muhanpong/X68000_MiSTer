@@ -51,7 +51,6 @@ set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|vaddr*} -to {emu
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|vaddr*} -to {emu:emu|X68K_top:X68K_top|tvram_ddr:TVRAM_DDR_I|t?_good*} -end -setup 2
 set_multicycle_path -from {emu:emu|X68K_top:X68K_top|vidcont:vc|vaddr*} -to {emu:emu|X68K_top:X68K_top|tvram_ddr:TVRAM_DDR_I|t?_good*} -end -hold 1
 
-set_false_path -to {emu:emu|X68K_top:X68K_top|memcont:RAM|cachecont:CACHEC|cacheext:*|srclk}
 
 # YM3802 interpolator clock-enable paths
 # em3802 advances once every four 40 MHz clock cycles.

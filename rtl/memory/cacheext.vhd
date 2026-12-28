@@ -11,14 +11,7 @@ generic(
 	-- one start word, wrapping (cachecont's BREAD): then the run is the set of
 	-- words written since clr. A write that does not continue the run starts a
 	-- new run; with cdcfilt/=0 only.
-	fillrange	:integer	:=0;
-	-- 1: mask counts rclk's edges by a register that rclk toggles. 0: it samples
-	-- rclk itself with wclk. That sample is right only when the clock, carried
-	-- as data, arrives well between two edges of wclk; X68000.sdc does not check
-	-- it, and it is different for each block and each placement. When it arrives
-	-- at an edge, the rising and the falling one on its two sides, every sample
-	-- is the same: no edge is seen, mask stays '0' and the block never has a word.
-	clktgl	:integer	:=0
+	fillrange	:integer	:=0
 );
 port(
 	wraddr	:in std_logic_vector(awidth-1 downto 0);
@@ -47,8 +40,6 @@ signal	rdaddr_l	:std_logic_vector(awidth-1 downto 0);
 signal	rdb1	:std_logic;
 signal	mask	:std_logic;
 signal	mcount	:integer range 0 to 3;
-signal	srclk	:std_logic;
-signal	lrclk	:std_logic;
 signal	rdb	:std_logic;
 signal	fr_start	:std_logic_vector(awidth-1 downto 0);
 signal	fr_cnt	:std_logic_vector(awidth downto 0);
@@ -56,7 +47,6 @@ signal	fr_rd	:std_logic;
 signal	stgl	:std_logic	:='0';
 signal	stgl_q	:std_logic	:='0';
 signal	stgl_l	:std_logic	:='0';
-signal	redge	:std_logic;
 begin
 	assert fillrange=0 or cdcfilt/=0 report "cacheext: fillrange needs cdcfilt" severity failure;
 
@@ -77,6 +67,12 @@ begin
 		end if;
 	end process;
 
+	-- mask waits for two of rclk's edges after a clear. They are counted by a
+	-- register that rclk toggles, not by sampling rclk itself with wclk: that
+	-- sample is right only when the clock, carried as data, arrives well between
+	-- two edges of wclk, which no constraint can ask for. When it arrives at an
+	-- edge, its rising and its falling one on the two sides, every sample is the
+	-- same: no edge is seen, mask stays '0' and the block never has a word.
 	process(rclk)begin
 		if rising_edge(rclk) then
 			if(sys_ce='1')then
@@ -92,23 +88,17 @@ begin
 			end if;
 		end if;
 	end process;
-	redge<=	(stgl_q xor stgl_l) when clktgl/=0 else
-			(srclk and not lrclk);
 
 	process(wclk,rstn)begin
 		if rising_edge(wclk) then
 			if(rstn='0')then
 				mask<='1';
 				mcount<=0;
-				srclk<='1';
-				lrclk<='1';
 			elsif(ram_ce = '1')then
-				srclk<=rclk;
-				lrclk<=srclk;
 				if(clr='1')then
 					mask<='0';
 					mcount<=2;
-				elsif(redge='1')then
+				elsif(stgl_q/=stgl_l)then
 					if(mcount>0)then
 						mcount<=mcount-1;
 					else

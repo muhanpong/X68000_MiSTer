@@ -2,16 +2,15 @@
 -- cacheext when what the CPU side's clock says about itself arrives late at
 -- the memory's side: a block is cleared and filled over and over; the word
 -- asked for must not show before it is written, and must show soon after.
--- run_clk.sh puts the delays (dr, df: the sampled clock's edges, clktgl 0;
--- dt: the toggle, clktgl 1) into a copy of cacheext.vhd.
+-- run_clk.sh puts the delay (dt, of the toggle) into a copy of cacheext.vhd.
 library ieee; use ieee.std_logic_1164.all; use ieee.std_logic_arith.all; use ieee.std_logic_unsigned.all; use std.textio.all;
-entity tb_clk is generic(tgl:integer:=0; drps,dfps,dtps:integer:=0; phase:integer:=0); end tb_clk;
+entity tb_clk is generic(fill:integer:=0; dtps:integer:=0; phase:integer:=0); end tb_clk;
 architecture sim of tb_clk is
 signal wclk,rclk:std_logic:='0'; signal rstn,wr,clr:std_logic:='0'; signal rd,busy,full:std_logic;
 signal wa,ra:std_logic_vector(7 downto 0):=(others=>'0'); signal written:boolean:=false; signal stop:boolean:=false;
 begin
 	process begin wait for 6250 ps; while not stop loop wclk<='1'; rclk<=not rclk; wait for 6250 ps; wclk<='0'; wait for 6250 ps; end loop; wait; end process;
-	u:entity work.cacheext generic map(8,1,1,tgl,drps*1 ps,dfps*1 ps,dtps*1 ps) port map(wa,wr,clr,busy,ra,rd,'1',wclk,'1',rclk,'1',rstn,full);
+	u:entity work.cacheext generic map(8,1,fill,dtps*1 ps) port map(wa,wr,clr,busy,ra,rd,'1',wclk,'1',rclk,'1',rstn,full);
 	process
 	variable l:line; variable stuck,early,slow,n:integer:=0;
 	begin
@@ -29,7 +28,7 @@ begin
 			while rd/='1' and n<40 loop wait until rising_edge(rclk); n:=n+1; end loop;
 			if n>=40 then stuck:=stuck+1; elsif n>slow then slow:=n; end if;
 		end loop;
-		write(l,string'("tgl ")); write(l,tgl); write(l,string'(" delays ps ")); write(l,drps); write(l,string'("/")); write(l,dfps); write(l,string'("/")); write(l,dtps);
+		write(l,string'("fillrange ")); write(l,fill); write(l,string'(" delay ps ")); write(l,dtps);
 		write(l,string'(": blocks that never had a word ")); write(l,stuck); write(l,string'(" of 200")); writeline(output,l);
 		stop<=true; wait;
 	end process;
