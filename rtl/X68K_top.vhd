@@ -1171,7 +1171,8 @@ generic(
 	REFINT	:integer	:=3;
 	REFCNT	:integer	:=64;
 	BRFILL	:integer	:=0;
-	RMWCHK	:integer	:=0
+	RMWCHK	:integer	:=0;
+	CLKTGL	:integer	:=0
 );
 port(
 	-- SDRAM PORTS
@@ -3646,7 +3647,8 @@ begin
 		REFINT			=>10,
 		REFCNT		=>64,
 		BRFILL		=>CPU030,	-- X68030: block-read fill flags as runs, for area
-		RMWCHK		=>CPU030	-- X68030: its bridge gives the address and the strobes together
+		RMWCHK		=>CPU030,	-- X68030: its bridge gives the address and the strobes together
+		CLKTGL		=>MMU030	-- the CPU side's clocks counted by a toggle (cacheext)
 	) port map(
 		PMEMCKE		=>pMemCke,
 		PMEMCS_N	=>pMemCs_n,
