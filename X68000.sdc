@@ -32,6 +32,12 @@ set_false_path -from {emu:emu|X68K_top:X68K_top|contcont:cont|contval*}
 #port-B is read-only
 set_false_path -from {*~portb_we_reg} -to {*VLBUF*}
 set_false_path -from {*~PORT_B_WRITE_ENABLE_REG} -to {*VLBUF*}
+# So is the graphic palette RAMs': grpal.vhd ties every gpram's wren_b to '0',
+# and no path from its write enable register is real.
+set_false_path -from {*grpal:gpal|gpram:*~portb_we_reg}
+# CACHEMEMWN (rtl/cycV) is a simple dual-port RAM: port A writes, port B only
+# reads (the entity has no port B write).
+set_false_path -from {*|CACHEMEMWN:*|*~PORT_B_WRITE_ENABLE_REG}
 
 set_multicycle_path -to {emu:emu|X68K_top:X68K_top|sprram:spmem|bgvram:*} -setup 2
 set_multicycle_path -to {emu:emu|X68K_top:X68K_top|sprram:spmem|bgvram:*} -hold 1
