@@ -27,11 +27,14 @@
 //   is out.                                                                //
 // * Hardware transfer (Transfer): the bytes of the PCTL phase go through   //
 //   the 8-byte FIFO (DREG) under REQ/ACK, the counter counting them.  The  //
-//   end (counter 0: Command Complete; the target in another phase: Service //
-//   Required) is reported only once the FIFO has been read empty, so the   //
-//   driver's "FIFO full / read 8 bytes" loop sees every byte.  ATN drops   //
-//   before the last Message Out byte; ACK stays out after the last Message //
-//   In byte until Reset ACK.                                               //
+//   end with the counter at 0 (Command Complete) is reported only once the //
+//   FIFO has been read empty, so the driver's "FIFO full / read 8 bytes"   //
+//   loop sees every byte.  The target in another phase (Service Required)  //
+//   is reported once the FIFO is not full: that loop then has its last     //
+//   eight bytes, and one to seven left over, which it would wait on for    //
+//   ever, do not keep the end from it.  ATN drops before the last Message  //
+//   Out byte; ACK stays out after the last Message In byte until Reset     //
+//   ACK.                                                                   //
 // * DREG waits: DTACK of a DREG access waits for DREQ (data in the FIFO    //
 //   to read, room to write).  The IPL runs DMAC channel 1 in auto-request  //
 //   mode and relies on that wait (the reference driver's note: the SPC's   //
@@ -120,7 +123,7 @@ reg         selwait;	// Select running: SEL on the bus
 reg         selinf;		// ... with no time limit
 reg         ack, ackhold, atn;
 reg         xfer, xin;	// hardware transfer running; its direction (target to SPC)
-reg  [7:0]  pend;		// end of transfer, reported when the FIFO is read empty
+reg  [7:0]  pend;		// end of transfer, reported when the FIFO is read empty (SR: not full)
 reg  [15:0] tick;		// selection timer prescaler (ce pulses)
 
 // FIFO
@@ -173,8 +176,12 @@ wire [7:0] psns = {s_req, ack, atn, selwait, s_bsy, s_phase};
 // finds neither an interrupt nor Busy, clearing INTS on the way. With Busy
 // dropping at the Time Out, a Time Out landing between those two reads was
 // cleared that way and the wait ran another TCH:TCM (256 ms for the IPL).
-wire       sbusy = xfer | ~fempty | selwait;
-wire       strip = xfer | ~fempty | (connected & s_req & ~ack);
+// A transfer goes on until its end is reported; bytes left in the FIFO after
+// that keep nothing busy (the IPL waits for that before its next Select), and
+// the next Transfer drops them.
+wire       tbusy = xfer | (pend != 8'h00);
+wire       sbusy = tbusy | selwait;
+wire       strip = tbusy | (connected & s_req & ~ack);
 wire [7:0] ssts = {connected, 1'b0, sbusy, strip, rstbus, tc == 24'd0, ffull, fempty};
 wire [7:0] tempr = (connected & s_io & ack)   ? tin :
                    (connected & s_io & s_req) ? s_din : temp;
@@ -300,7 +307,7 @@ always @(posedge clk or negedge rstn) begin
 				end else if (s_req) begin
 					if (s_phase != pctl[2:0]) begin
 						xfer <= 1'b0;
-						if (xin & (fcnt != 4'd0)) pend_n[I_SR] = 1'b1;
+						if (xin & ffull) pend_n[I_SR] = 1'b1;
 						else ints_n[I_SR] = 1'b1;
 					end else if (xin) begin
 						if (!ffull) begin
@@ -438,6 +445,11 @@ always @(posedge clk or negedge rstn) begin
 			if (fcnt_n == 4'd0 && pend_n != 8'h00 && !xfer) begin
 				ints_n = ints_n | pend_n;
 				pend_n = 8'h00;
+			end
+			// the target ended it early: only a full FIFO is waited for
+			if (!fcnt_n[3] && pend_n[I_SR]) begin
+				ints_n[I_SR] = 1'b1;
+				pend_n[I_SR] = 1'b0;
 			end
 		end
 

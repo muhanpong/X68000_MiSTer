@@ -141,7 +141,7 @@ static uint8_t spc_io(int reg, bool wr, uint8_t d) {
 	top->cs = 1; top->addr = reg; top->rd = !wr; top->wr = wr; top->wdat = d;
 	int n = 0;
 	do { tick(); n++; } while (n < 2 || top->iowait);
-	if (n >= WAITMAX) { dreg_timeouts++; if (dreg_timeouts < 10) printf("  DREG wait ran out (%s)\n", wr ? "write" : "read"); }
+	if (n >= WAITMAX) { dreg_timeouts++; if (verbose) printf("  DREG wait ran out (%s)\n", wr ? "write" : "read"); }
 	uint8_t r = top->rdat;
 	tick();
 	top->cs = 0; top->rd = 0; top->wr = 0;
@@ -316,7 +316,8 @@ static uint32_t call(uint32_t d1, uint32_t d2, uint32_t d3, uint32_t d4, uint32_
 }
 
 enum { S_RESET = 0x00, S_INQUIRY = 0x20, S_READ = 0x21, S_WRITE = 0x22, S_TESTUNIT = 0x24,
-	S_READCAP = 0x25, S_READEXT = 0x26, S_WRITEEXT = 0x27, S_REQUEST = 0x2c };
+	S_READCAP = 0x25, S_READEXT = 0x26, S_WRITEEXT = 0x27, S_REQUEST = 0x2c,
+	BS_SELECT = 0x01, BS_CMDOUT = 0x03, BS_STSIN = 0x06, BS_MSGIN = 0x07, BS_DATAINI = 0x0b, BS_DATAOUTI = 0x0c };
 static const uint32_t BUF = 0x10000, BUF2 = 0x40000;
 
 static int slot_of(int id) { return id == 0 ? 2 : id + 2; }
@@ -410,6 +411,92 @@ static void run_mode(uint8_t mode, const char *name) {
 		dma_bytes - db0);
 	printf("  %d DMAC transfers (%d bytes), %d SPC interrupts, %llu clocks so far\n", dma_runs - dr0,
 		dma_bytes - db0, spc_ints - si0, (unsigned long long)ticks);
+}
+
+// Calls for more data than the disk has: it sends what there is (36 bytes for an
+// INQUIRY) and goes on to Status.  The ROM takes eight bytes at a time and looks
+// at INTS in between, so the end must be reported with one to seven bytes left
+// in the FIFO; it does not read those.  Up to 36 every byte must arrive, and
+// eight that wait in the FIFO as the phase changes must arrive too.
+static void run_short(uint8_t mode) {
+	mem[0xed0070] = mode;
+	uint8_t want[36];
+	memset(mem + BUF, 0xcc, 300);
+	uint32_t r = call(S_INQUIRY, 0, 36, 0, 0, BUF);
+	memcpy(want, mem + BUF, 36);
+	CHECK(r == 0 && want[8] == 'M' && want[35] == '0', "_S_INQUIRY of 36 bytes = %08x", r);
+	uint32_t ret = 0; uint64_t most = 0; int least = 36;
+	for (int len = 1; len < 256; len++) {
+		if (len > 72 && len != 96 && len != 100 && len != 128 && len != 252 && len != 255) continue;
+		memset(mem + BUF, 0xcc, 300);
+		uint64_t t = ticks;
+		r = call(S_INQUIRY, 0, len, 0, 0, BUF);
+		t = ticks - t;
+		int k = 0, have = len < 36 ? len : 36;
+		while (k < have && mem[BUF + k] == want[k]) k++;
+		CHECK(r != 0xdeadbeef, "_S_INQUIRY of %d bytes returned (mode $%02x)", len, mode);
+		if (len <= 36) CHECK(r == 0 && k == len, "_S_INQUIRY of %d bytes = %08x, %d right (mode $%02x)", len, r, k, mode);
+		else {
+			CHECK(k >= 32, "_S_INQUIRY of %d bytes: %d right (mode $%02x)", len, k, mode);
+			if (k < least) least = k;
+			if (t > most) most = t;
+			ret |= r;
+		}
+		CHECK(mem[BUF + len] == 0xcc, "_S_INQUIRY of %d bytes wrote past the end (mode $%02x)", len, mode);
+		memset(mem + BUF, 0xcc, 16);
+		r = call(S_READCAP, 0, 0, 0, 0, BUF);
+		CHECK(r == 0 && rmem32(BUF) == img[2].d.size() / 512 - 1, "_S_READCAP after it = %08x: %08x", r, rmem32(BUF));
+	}
+	r = call(S_READEXT, 100, 3, 0, 1, BUF);
+	CHECK(r == 0, "_S_READEXT after them = %08x", r);
+	check_read("_S_READEXT after them", 0, 100, 3, BUF);
+	printf("== short answers, mode $%02x: 36 bytes sent, at least %d stored, return value %08x, at most %llu clocks\n",
+		mode, least, ret, (unsigned long long)most);
+}
+
+// The same one call per phase, with a command that moves fewer bytes than the
+// data call is told to: 8 or 24 bytes in, where a full FIFO waits as the disk
+// goes on to Status, and a block out with eight bytes too many, which stay in
+// the FIFO.  At three speeds of the processor.
+static void run_short_raw() {
+	static const uint8_t cap[10] = {0x25}, inq[6] = {0x12, 0, 0, 0, 24, 0}, wr[10] = {0x2a, 0, 0, 0, 0, 40, 0, 0, 1, 0};
+	const double normal = tpc;
+	uint8_t want[2][24];
+	mem[0xed0070] = 0x07;
+	call(S_READCAP, 0, 0, 0, 0, BUF); memcpy(want[0], mem + BUF, 8);
+	call(S_INQUIRY, 0, 24, 0, 0, BUF); memcpy(want[1], mem + BUF, 24);
+	for (double t : {0.4, normal, 12.0}) for (int k = 0; k < 3; k++) {
+		static const char *nm[] = {"READ CAPACITY, 8 of 16 bytes", "INQUIRY, 24 of 40 bytes", "WRITE, 512 of 520 bytes"};
+		const uint8_t *cdb = k == 0 ? cap : k == 1 ? inq : wr;
+		int cl = k == 1 ? 6 : 10, n = k == 0 ? 16 : k == 1 ? 40 : 520, have = k == 0 ? 8 : 24;
+		tpc = t;
+		memcpy(mem + BUF2, cdb, cl);
+		memset(mem + BUF, 0xcc, 64);
+		uint32_t r = call(BS_SELECT, 0, 0, 0, 0, 0);
+		CHECK(r == 0, "%s: _S_SELECT = %08x (%.1f)", nm[k], r, t);
+		r = call(BS_CMDOUT, 0, cl, 0, 0, BUF2);
+		CHECK(r == 0, "%s: _S_CMDOUT = %08x (%.1f)", nm[k], r, t);
+		if (k == 2) for (int i = 0; i < n; i++) mem[BUF + i] = (uint8_t)(i * 7 + (i >> 8) + (int)(t * 10));
+		int to = dreg_timeouts;
+		r = call(k == 2 ? BS_DATAOUTI : BS_DATAINI, 0, n, 0, 0, BUF);
+		CHECK(r != 0xdeadbeef, "%s: the data call returned (%.1f)", nm[k], t);
+		// the ROM writes eight bytes without a look at INTS: those that come after
+		// the disk has ended the block find no room and wait their longest (WAITMAX)
+		CHECK(dreg_timeouts - to <= (k == 2 ? 8 : 0), "%s: %d DREG waits ran out (%.1f)", nm[k], dreg_timeouts - to, t);
+		dreg_timeouts = to;
+		if (k < 2) CHECK(!memcmp(mem + BUF, want[k], have) && mem[BUF + have] == 0xcc, "%s: the bytes stored (%.1f)", nm[k], t);
+		uint32_t s = call(BS_STSIN, 0, 0, 0, 0, BUF2 + 16), m = call(BS_MSGIN, 0, 0, 0, 0, BUF2 + 17);
+		CHECK(s == 0 && m == 0 && mem[BUF2 + 16] == 0 && mem[BUF2 + 17] == 0, "%s: status %08x %02x, message %08x %02x (%.1f)",
+			nm[k], s, mem[BUF2 + 16], m, mem[BUF2 + 17], t);
+		if (k == 2) {
+			ticks_n(20000);
+			CHECK(!memcmp(&img[2].d[40 * 512], mem + BUF, 512), "%s: the block in the image (%.1f)", nm[k], t);
+		}
+		r = call(S_TESTUNIT, 0, 0, 0, 0, 0);
+		CHECK(r == 0, "%s: _S_TESTUNIT after it = %08x (%.1f)", nm[k], r, t);
+	}
+	tpc = normal;
+	printf("== short data phases, one call a phase, three processor speeds\n");
 }
 
 // The SPC with SCTL IE set, as an interrupt-driven driver runs it (the IPL
@@ -615,6 +702,8 @@ int main(int argc, char **argv) {
 	run_mode(0x87, "DMA, block chunks");
 	run_mode(0x27, "DMA burst, REQ1 from the SPC");
 	run_mode(0x17, "program transfer");
+	run_short_raw();
+	for (int m : {0x07, 0x87, 0x27, 0x17}) run_short(m);
 	lun_checks();
 	own_id_select();
 	int_reedge();
